@@ -278,7 +278,6 @@ static inline void h264bsdFreeMem(void *p)
 #define FREE(ptr) \
 { \
     h264bsdRelease((ptr)); (ptr) = NULL; \
-
 }
 
 #define ALIGN(ptr, bytePos) \
