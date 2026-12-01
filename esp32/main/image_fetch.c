@@ -126,6 +126,11 @@ static const char *TAG = "link.image";
 // The JPEG peripheral decodes a whole file at once, from PSRAM.
 #define JPEG_MAX_BYTES      (4 * 1024 * 1024)
 #define JPEG_FIRST_BYTES    (64 * 1024)
+/* PORT9: a VM file's first step. 64 KB up front (JPEG_FIRST_BYTES) is
+ * more than the decayed PSRAM heap's largest block an hour into a
+ * session, which refused the download before it started; the buffer
+ * doubles as it fills, so a small first step costs only reallocs. */
+#define VM_FIRST_BYTES      (16 * 1024)
 // Rows drawn per call, within led_status_draw_rect's limit.
 #define JPEG_BAND_ROWS      16
 #endif
@@ -386,7 +391,7 @@ static const char *read_jpeg(fetch_t *f, uint8_t **out, size_t *out_len) {
     // in f->body once eof is set.
     int64_t total = f->vm ? -1 : esp_http_client_get_content_length(f->http);
     if (total > JPEG_MAX_BYTES) return "JPEG is too large to download";
-    size_t cap = total > 0 ? (size_t)total : JPEG_FIRST_BYTES, len = 0;
+    size_t cap = total > 0 ? (size_t)total : (f->vm ? VM_FIRST_BYTES : JPEG_FIRST_BYTES), len = 0;
     uint8_t *buf = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
     const char *err = buf ? NULL : "out of memory";
     while (!err && !(f->eof && f->body_pos == f->body_len)
@@ -968,10 +973,20 @@ static bool vm_allocate_body(fetch_t *f, size_t stack, int width) {
     if (available - keep < VM_CHUNK_ALLOC_BYTES) return false;
     size_t room = available - keep - VM_CHUNK_ALLOC_BYTES;
     if (chunk > room) chunk = room;
+#endif
+    /* PORT9: clamp to the largest block the buffer's heap can serve, on
+     * SPIRAM builds too. The full 63,488 B chunk is a single malloc; an
+     * hour into a session the PSRAM heap's largest block can be smaller
+     * than that while its free total is not, which refused the download
+     * ("failed to allocate") before a byte moved. Ranges take any size:
+     * a smaller chunk just means more GETs. */
     size_t block = heap_caps_get_largest_free_block(VM_CAPS);
     if (chunk > block) chunk = block;
-    if (chunk < VM_MIN_CHUNK) return false;
-#endif
+    if (chunk < VM_MIN_CHUNK) {
+        ESP_LOGW(TAG, "vm body: largest block %u under the %u floor (available %u, keep %u)",
+                 (unsigned)block, (unsigned)VM_MIN_CHUNK, (unsigned)available, (unsigned)keep);
+        return false;
+    }
     f->body = heap_caps_malloc(chunk, VM_CAPS);
     if (!f->body) return false;
     f->chunk = chunk;
