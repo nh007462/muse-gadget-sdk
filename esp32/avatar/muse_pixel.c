@@ -280,6 +280,14 @@ static inline uint8_t get_mask(int x, int y)
     return 0;
 }
 
+/* Upstream fast path (muse_pixel.h): the current cell's palette-resolved,
+ * undimmed RGB565. The singing renderer keeps its own palette (s_pal) and
+ * cell store (get_px), so the stock implementation applies verbatim. */
+uint16_t muse_pixel_cell_rgb565(int x, int y)
+{
+    return s_pal[get_px(x, y)];
+}
+
 static inline int iround(float v)
 {
     return (int)floorf(v + 0.5f);
