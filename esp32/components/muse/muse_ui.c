@@ -31,6 +31,7 @@
 #include "muse_latest_reply.h"
 #include "muse_extra.h"
 #endif
+#include "muse_bigpool.h"   /* PORT9: the drawn-image buffer borrows the arena */
 
 #include <stdatomic.h>
 #include "muse_options_ui.h"
@@ -2216,7 +2217,7 @@ static void image_hide_locked(void)
     if (s_image_buf) {
         lv_obj_add_flag(s_image, LV_OBJ_FLAG_HIDDEN);
         lv_image_set_src(s_image, NULL);
-        heap_caps_free(s_image_buf);
+        muse_bigpool_release(s_image_buf);   /* PORT9: arena or heap, whichever served it */
         s_image_buf = NULL;
         s_image_dsc.data = NULL;
         s_image_dirty = false;
@@ -4224,9 +4225,28 @@ bool muse_ui_image_draw(int x, int y, int w, int h, const uint16_t *pixels)
     xSemaphoreTake(s_image_mutex, portMAX_DELAY);
     bool wake = false;
     if (!s_image_buf) {
-        /* The first rectangle of an image: a black screen to draw onto. */
-        s_image_buf = heap_caps_calloc((size_t)s_w * s_h, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        /* The first rectangle of an image: a black screen to draw onto.
+         * PORT9: the buffer is s_w * s_h * 2 bytes (434,312 B at 466x466),
+         * more than the general PSRAM heap has free in this build (~122 KB
+         * steady state), so the heap calloc below always failed and no
+         * drawn image ever reached the panel ("display write failed" in
+         * image_fetch, on a fresh boot as much as after a reconnect).
+         * Borrow it from the bigpool arena instead (the PORT2/PORT4
+         * pattern for large per-operation buffers), zeroed by hand; the
+         * heap calloc stays as the fallback. image_hide_locked releases
+         * it via muse_bigpool_release, which routes either home. */
+        size_t bytes = (size_t)s_w * s_h * sizeof(uint16_t);
+        s_image_buf = muse_bigpool_alloc(bytes);
+        if (s_image_buf) {
+            memset(s_image_buf, 0, bytes);
+        } else {
+            s_image_buf = heap_caps_calloc((size_t)s_w * s_h, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        }
         if (!s_image_buf) {
+            ESP_LOGE(TAG, "image buffer: %u bytes from neither arena (free %u, largest %u) nor heap (free %u, largest %u)",
+                     (unsigned)bytes, (unsigned)muse_bigpool_free_total(), (unsigned)muse_bigpool_largest(),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
             xSemaphoreGive(s_image_mutex);
             return false;
         }
