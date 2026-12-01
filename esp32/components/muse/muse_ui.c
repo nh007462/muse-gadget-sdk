@@ -18,6 +18,7 @@
 #include "muse_ui.h"
 #if CONFIG_MUSE_LATEST_REPLY
 #include "muse_latest_reply.h"
+#include "muse_extra.h"
 #endif
 
 #include <stdatomic.h>
@@ -165,6 +166,7 @@ static void tile_changed_cb(lv_event_t *e)
 #if CONFIG_MUSE_LATEST_REPLY
     muse_latest_reply_set_visible(lv_tileview_get_tile_active(tv) == muse_latest_reply_tile());
 #endif
+    muse_extra_tile_changed(lv_tileview_get_tile_active(tv));
 }
 
 /* From any task: the face tile is the currently visible tile. */
@@ -190,9 +192,9 @@ bool muse_ui_volume_swiping(void)
 }
 static lv_obj_t *s_settings;
 #if CONFIG_MUSE_LATEST_REPLY
-#define PAGE_DOTS 3
+#define PAGE_DOTS 9   /* notes, latest, mp3, face, clock, pomodoro, slideshow, video, settings */
 #else
-#define PAGE_DOTS 2
+#define PAGE_DOTS 8
 #endif
 static lv_obj_t *s_dots[PAGE_DOTS];
 static lv_obj_t *s_wifi_icon;
@@ -1507,11 +1509,16 @@ static void build_screen(void)
         muse_theme_set_style_bg_color(s_tv, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_tv, LV_OPA_COVER, 0);
         lv_obj_set_scrollbar_mode(s_tv, LV_SCROLLBAR_MODE_OFF);
+        /* Notes is the first tile; Latest Reply and the MP3 player sit
+         * between it and the face (feature package, 2026-11-25). */
+        muse_extra_build_notes(s_tv, 0);
 #if CONFIG_MUSE_LATEST_REPLY
-        muse_latest_reply_build(s_tv, caption_font_for);
-        s_face = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
+        muse_latest_reply_build(s_tv, 1, caption_font_for);
+        muse_extra_build_mp3(s_tv, 2);
+        s_face = lv_tileview_add_tile(s_tv, 3, 0, LV_DIR_HOR);
 #else
-        s_face = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
+        muse_extra_build_mp3(s_tv, 1);
+        s_face = lv_tileview_add_tile(s_tv, 2, 0, LV_DIR_HOR);
 #endif
         /* It never scrolls, but LVGL would size its scrollbars from all its
          * children every time it draws any part of it. */
@@ -1520,11 +1527,26 @@ static void build_screen(void)
          * shows as a different-coloured square around the character. */
         muse_theme_set_style_bg_color(s_face, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
+        /* Feature package: clock / slideshow / video tiles sit between
+         * the face and Settings; they never auto-activate.
+         * Settings is the LAST tile (user preference, 2026-11-25 fix):
+         * a tile's dir gates the directions you can scroll AWAY from
+         * it, so every non-last tile needs LV_DIR_HOR (or RIGHT for
+         * the first). The original build appended the feature tiles
+         * after a Settings tile created with LV_DIR_LEFT, which made
+         * everything past Settings unreachable by swiping. */
+        muse_extra_build(s_tv,
+#if CONFIG_MUSE_LATEST_REPLY
+            4
+#else
+            3
+#endif
+        );
         s_settings = lv_tileview_add_tile(s_tv,
 #if CONFIG_MUSE_LATEST_REPLY
-            2,
+            8,
 #else
-            1,
+            7,
 #endif
             0, LV_DIR_LEFT);
         lv_tileview_set_tile(s_tv, s_face, LV_ANIM_OFF);
@@ -2134,9 +2156,13 @@ static void update_chrome(float now)
         update_tileview_swipe();
         bool hide_dots = page && subpage;
 #if CONFIG_MUSE_LATEST_REPLY
-        int selected = page ? 2 : lv_tileview_get_tile_active(s_tv) == s_face ? 1 : 0;
+        int selected = page ? 8 : lv_tileview_get_tile_active(s_tv) == s_face ? 3 : 1;
+        int extra_idx = muse_extra_tile_index(lv_tileview_get_tile_active(s_tv));
+        if (extra_idx >= 0) selected = extra_idx;
 #else
-        int selected = page;
+        int selected = page ? 7 : lv_tileview_get_tile_active(s_tv) == s_face ? 2 : 0;
+        int extra_idx = muse_extra_tile_index(lv_tileview_get_tile_active(s_tv));
+        if (extra_idx >= 0) selected = extra_idx;
 #endif
         int shown = selected * 2 + subpage;
         if (shown != s_shown_page) {
@@ -2626,6 +2652,7 @@ static void frame_tick(lv_timer_t *timer)
 #endif
 #if CONFIG_MUSE_LATEST_REPLY
     muse_latest_reply_tick();
+    muse_extra_tick();
 #endif
     update_control_hints(muse_state_mode(NULL));
     if (s_snapshot) {
@@ -2685,15 +2712,12 @@ static void frame_tick(lv_timer_t *timer)
     if (s_image_dsc.data) {
         return;   /* the image covers the face */
     }
-    if (s_tv && lv_obj_get_scroll_x(s_tv) !=
-#if CONFIG_MUSE_LATEST_REPLY
-        s_w
-#else
-        0
-#endif
-    ) {
-        /* Off screen, or sliding to or from settings: hold still so the
-         * slide gets the whole frame time. */
+    if (s_tv && lv_obj_get_scroll_x(s_tv) != lv_obj_get_x(s_face)) {
+        /* Off screen, or sliding to or from the face: hold still so the
+         * slide gets the whole frame time. Compare against the face tile's
+         * own x (its column times the screen width): hardcoding column 1
+         * here froze the face once the feature package moved it to
+         * column 3 (2026-11-25 reorder). */
         return;
     }
 
@@ -2712,6 +2736,17 @@ static void frame_tick(lv_timer_t *timer)
         .level = s_level,
         .happy = muse_state_happiness(),
         .working = muse_voice_call_view() == MUSE_VOICE_VIEW_WORKING ? 1.0f : 0,
+        /* Feature package reactions. sleepy/weak only bite in the renderer
+         * while IDLE; dizzy/tilt come from the IMU path in muse_motion.c. */
+        .dizzy = muse_state_dizziness(),
+        .tilt = muse_state_tilt(),
+        /* Singing variant: 1 only while the MP3 worker plays (it holds
+         * mode SPEAKING); voice replies never set it. */
+        .singing = muse_state_singing(),
+        .sleepy = muse_extra_sleepy(),
+        .weak = (muse_state_power().battery_pct >= 0 &&
+                 muse_state_power().battery_pct < 20 &&
+                 !muse_state_power().charging) ? 1.0f : 0.0f,
     };
     bool render_builtin = true;
 #if CONFIG_MUSE_AVATAR_SYNC

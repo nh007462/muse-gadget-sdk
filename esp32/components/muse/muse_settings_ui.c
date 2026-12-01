@@ -1586,6 +1586,16 @@ static void on_sleep_now(lv_event_t *e)
     muse_state_set_asleep(true);
 }
 
+static void on_slideshow_sw(lv_event_t *e)
+{
+    muse_settings_set_slideshow_on(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void on_imu_react_sw(lv_event_t *e)
+{
+    muse_settings_set_imu_reactions(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 #if CONFIG_MUSE_MOTION_GESTURES
 static void on_lift_sw(lv_event_t *e)
 {
@@ -1611,6 +1621,10 @@ static void build_sleep_page(lv_obj_t *tile)
     }
     button(list, LV_SYMBOL_EYE_CLOSE "  Sleep now", COLOR_ACCENT, on_sleep_now, NULL);
     note(list, "Tap the screen or press either button to wake.");
+    switch_row(list, "Slideshow screen", muse_settings_slideshow_on(), on_slideshow_sw);
+    note(list, "Slideshow: a swipe-to screen of your photos. It never starts on its own.");
+    switch_row(list, "Shake reactions", muse_settings_imu_reactions(), on_imu_react_sw);
+    note(list, "Shake reactions: shake the gadget and Muse gets dizzy; lean it and she leans.");
 #if CONFIG_MUSE_MOTION_GESTURES
     switch_row(list, "Lift to wake", muse_settings_lift_wake(), on_lift_sw);
     switch_row(list, "Face-down quiet", muse_settings_face_down_quiet(), on_face_quiet_sw);

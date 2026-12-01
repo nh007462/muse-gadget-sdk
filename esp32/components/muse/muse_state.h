@@ -111,3 +111,16 @@ float muse_state_flash_level(void);   /* 0..1, 0 when no flash is running */
 /* Touch/pet reaction. */
 void muse_state_make_happy(void);
 float muse_state_happiness(void);
+
+/* Shake reaction (feature package): same decay shape as happiness. */
+void muse_state_make_dizzy(void);
+float muse_state_dizziness(void);
+/* Sustained device lean from the IMU, -1..1; reads 0 once stale (>1.5 s). */
+void muse_state_set_tilt(float tilt);
+float muse_state_tilt(void);
+
+/* Singing (feature package): set only by the MP3 worker while a track
+ * plays (it holds mode SPEAKING); voice replies never set it. The UI
+ * feeds it to the pixel renderer as pose.singing. */
+void muse_state_set_singing(bool on);
+float muse_state_singing(void);   /* 1 while singing, else 0 */

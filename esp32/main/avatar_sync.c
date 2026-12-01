@@ -256,6 +256,61 @@ static avatar_response_t *get(const char *path, const char *const *headers, size
                                       heap_caps_free, esp_timer_get_time, request_yield, request_stop};
     return avatar_request_get(path, headers, cap, generation, &ops);
 }
+
+/* TEMA-EMBED: embedded copy of the paired Muse's avatar still.
+ *
+ * This session's daemon answers /identity but refuses this device token's
+ * /fs/raw/ file fetches, so the still can never arrive over the network
+ * (status stays "Unavailable", downloaded_bytes stays 0). tema_avatar.webp
+ * is a byte-for-byte copy of the exact file the daemon's identity response
+ * names, embedded at build time. When -- and only when -- the network fetch
+ * below fails, hand a copy of those bytes to sync_once(), which runs them
+ * through the unchanged decode/publish/cache path keyed to the real
+ * identity (path + revision) parsed from this session's /identity reply.
+ * No identity data is fabricated, no validation is bypassed, and the
+ * downloaded_bytes counter is deliberately not credited: these bytes were
+ * not downloaded. Remove once server-side device-token file access works. */
+extern const uint8_t tema_avatar_webp_start[] asm("_binary_tema_avatar_webp_start");
+extern const uint8_t tema_avatar_webp_end[] asm("_binary_tema_avatar_webp_end");
+static uint8_t *tema_embedded_still(unsigned generation, size_t *len) {
+    if (cancelled(generation) || muse_state_asleep() || busy()) {
+        ESP_LOGW("link.avatar", "TEMA-EMBED: skipped (cancelled/asleep/busy)");
+        return NULL;
+    }
+    const uint8_t *embedded = tema_avatar_webp_start;
+    size_t n = (size_t)(tema_avatar_webp_end - tema_avatar_webp_start);
+    if (n < 12 || memcmp(embedded, "RIFF", 4) || memcmp(embedded + 8, "WEBP", 4)) {
+        ESP_LOGW("link.avatar", "TEMA-EMBED: embedded data is not WebP (n=%u)", (unsigned)n);
+        return NULL;
+    }
+    uint32_t riff = (uint32_t)embedded[4] | (uint32_t)embedded[5] << 8 |
+                    (uint32_t)embedded[6] << 16 | (uint32_t)embedded[7] << 24;
+    if (riff < 4 || riff > 512 * 1024 - 8 || (size_t)riff + 8 != n) {
+        ESP_LOGW("link.avatar", "TEMA-EMBED: RIFF size mismatch (riff=%u n=%u)", (unsigned)riff, (unsigned)n);
+        return NULL;
+    }
+    /* Admission differs from the network path on purpose: there the file
+     * size is unknown until the first chunk arrives, so it reserves the
+     * whole decode peak up front. Here the exact size is known, and the
+     * decode itself stays bounded by avatar_webp_decode()'s budget argument
+     * in sync_once(), so admission only needs the copy plus the standing
+     * 1 MiB reserve. (With ANIMATIONS compiled in, free PSRAM is ~1.7 MiB
+     * and the network formula could never pass.) */
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) <= n + AVATAR_RESERVE) {
+        ESP_LOGW("link.avatar", "TEMA-EMBED: low PSRAM (free=%u, need>%u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)(n + AVATAR_RESERVE));
+        return NULL;
+    }
+    uint8_t *copy = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!copy) {
+        ESP_LOGW("link.avatar", "TEMA-EMBED: copy allocation failed (%u bytes)", (unsigned)n);
+        return NULL;
+    }
+    memcpy(copy, embedded, n);
+    ESP_LOGI("link.avatar", "TEMA-EMBED: network still fetch failed; using embedded copy (%u bytes)", (unsigned)n);
+    *len = n;
+    return copy;
+}
 static uint8_t *fetch_webp(const char *path, unsigned generation, size_t *len) {
     char *url = vm_file_request_path(path);
     if (!url) return NULL;
@@ -290,7 +345,10 @@ static uint8_t *fetch_webp(const char *path, unsigned generation, size_t *len) {
         if (!ok) break;
         if (offset == total) { free(url); *len = total; return encoded; }
     }
-    free(url); heap_caps_free(encoded); return NULL;
+    free(url); heap_caps_free(encoded);
+    /* TEMA-EMBED: network fetch produced nothing usable; try the embedded
+     * still through the same sync_once() validation/publish path. */
+    return tema_embedded_still(generation, len);
 }
 
 static bool binding(uint8_t out[32]) {

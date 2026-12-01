@@ -16,6 +16,8 @@
 
 #include "muse_voice.h"
 
+#include "muse_bigpool.h"   /* PORT3: shared arena for the kept-note buffer */
+
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -243,8 +245,27 @@ static volatile size_t s_seed_frames;
  * The note being recorded (HOLD_NOTES), kept whole in case it can't go now.
  * Streaming, Muse has had s_sent frames of it.
  */
-static int16_t *s_rec;   /* MAX_FRAMES */
+static int16_t *s_rec;   /* up to MAX_FRAMES */
 static size_t s_rec_n, s_sent;
+static size_t s_rec_cap;        /* frames the current s_rec allocation actually holds (<= MAX_FRAMES) */
+static bool s_rec_truncated;    /* the note outgrew s_rec: it streams on live, but the kept copy is partial */
+static bool s_rec_arena;        /* PORT3: s_rec is an arena borrow, not a heap block */
+
+/* PORT3: the kept-note buffer is borrowed per note and released the
+ * moment the note ends (sent, dropped or saved). */
+static void rec_release(void)
+{
+    if (!s_rec) {
+        return;
+    }
+    if (s_rec_arena) {
+        muse_bigpool_free(s_rec);
+    } else {
+        free(s_rec);
+    }
+    s_rec = NULL;
+    s_rec_arena = false;
+}
 static bool s_live = true;
 static bool s_fail_caption;   /* the idle caption is a failed turn's */
 static bool s_fail_away;      /* and Muse has been out of reach since */
@@ -255,6 +276,7 @@ typedef struct {
     size_t frames;
     int64_t at_us;   /* when it was recorded */
     int tries;
+    bool arena;      /* PORT3: pcm is an arena borrow (only when the heap could not take the deferred copy) */
 } held_note_t;
 
 static int s_held_count;
@@ -443,6 +465,23 @@ static void take(rec_stats_t *st, const int16_t *pcm)
         }
         return;
     }
+    if (s_rec_n + MUSE_AUDIO_CHUNK > s_rec_cap) {
+        /* The kept buffer is smaller than MAX_FRAMES (can_record() got a
+         * reduced allocation in a low-memory state): never write past it.
+         * The note keeps streaming live once the kept part has drained;
+         * the kept copy is partial, so finish_note()/hold_rec() must not
+         * treat it as the whole note (they check s_rec_truncated). */
+        if (!s_rec_truncated) {
+            s_rec_truncated = true;
+            ESP_LOGW(TAG, "note outgrew the kept buffer (%.1fs): the kept copy is partial",
+                     (double)s_rec_cap / MUSE_AUDIO_RATE);
+        }
+        feed_live();
+        if (s_live && s_sent >= s_rec_n) {
+            muse_hatch_turn_audio(pcm, MUSE_AUDIO_CHUNK);
+        }
+        return;
+    }
     memcpy(s_rec + s_rec_n, pcm, MUSE_AUDIO_CHUNK * sizeof(int16_t));
     s_rec_n += MUSE_AUDIO_CHUNK;
     feed_live();
@@ -478,8 +517,7 @@ static bool record(bool seeded, char *why, size_t cap)
     if (seeded && s_seed_frames &&
         !muse_wakeword_take_backlog(later, MUSE_WAKEWORD_BACKLOG_CHUNKS, &backlog)) {
         s_seed_frames = 0;
-        free(s_rec);   /* can_record() allocated it for this note */
-        s_rec = NULL;
+        rec_release();   /* can_record() allocated it for this note */
         muse_wakeword_turn_ended();
         if (cap) why[0] = '\0';
         return false;
@@ -598,8 +636,7 @@ static bool record(bool seeded, char *why, size_t cap)
         /* Listening was turned off: drop the note, abandon a streamed start. */
         if (s_live) muse_hatch_turn_cancel();
         s_live = false;
-        free(s_rec);
-        s_rec = NULL;
+        rec_release();
         muse_state_set_level(0);
         if (!released) muse_wakeword_turn_ended();
         if (cap) why[0] = '\0';
@@ -1006,8 +1043,7 @@ static bool ptt_held_on_waking(void)
 
 static void drop_rec(void)
 {
-    free(s_rec);
-    s_rec = NULL;
+    rec_release();
 }
 
 #if HOLD_NOTES
@@ -1036,7 +1072,11 @@ static void back_off(void)
 
 static void drop_oldest(void)
 {
-    free(s_held[0].pcm);
+    if (s_held[0].arena) {
+        muse_bigpool_free(s_held[0].pcm);
+    } else {
+        free(s_held[0].pcm);
+    }
     s_held_count--;
     memmove(s_held, s_held + 1, s_held_count * sizeof(s_held[0]));
     if (!s_held_count) {
@@ -1084,6 +1124,12 @@ static void drop_unsendable(muse_chat_fail_t why, bool quiet)
 /* Saves the note just recorded to send later. `tried`: Muse failed it, so it waits out the backoff. */
 static void hold_rec(bool tried)
 {
+    if (s_rec_truncated) {
+        /* A partial copy must never be saved as if it were the whole note. */
+        drop_rec();
+        go_idle("NOTE TOO LONG TO SAVE");
+        return;
+    }
 #if CONFIG_MUSE_RESEND_NOTES
     if (s_rec_n && !make_room(s_rec_n)) {
         drop_rec();
@@ -1101,12 +1147,34 @@ static void hold_rec(bool tried)
         too_short();
         return;
     }
-    int16_t *pcm = heap_caps_realloc(s_rec, s_rec_n * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *pcm;
+    bool held_arena = false;
+    if (s_rec_arena) {
+        /* PORT3: an arena borrow must not be realloc'd, and a deferred
+         * note should not pin the arena while it waits out its backoff:
+         * copy it to an exact-size heap block and hand the borrow back.
+         * If the heap cannot take the copy, keep the borrow (flagged)
+         * rather than lose the note. */
+        pcm = heap_caps_malloc(s_rec_n * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (pcm) {
+            memcpy(pcm, s_rec, s_rec_n * sizeof(int16_t));
+            muse_bigpool_free(s_rec);
+        } else {
+            pcm = s_rec;
+            held_arena = true;
+        }
+    } else {
+        pcm = heap_caps_realloc(s_rec, s_rec_n * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!pcm) {
+            pcm = s_rec;
+        }
+    }
     s_held[s_held_count++] = (held_note_t){
-        .pcm = pcm ? pcm : s_rec,
+        .pcm = pcm,
         .frames = s_rec_n,
         .at_us = esp_timer_get_time(),
         .tries = tried,
+        .arena = held_arena,
     };
     s_rec = NULL;
     if (tried) {
@@ -1401,9 +1469,52 @@ static bool can_record(void)
     if (ready && s_held_count) {
         s_next_send_us = 0;   /* the saved ones go first, right after */
     }
-    s_rec = heap_caps_malloc(MAX_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    /* PORT2 (the GEMINI3 ladder, ported): the stock ask is the full
+     * 480 KB (MAX_FRAMES of s16), but with the feature package resident it
+     * can fail even on a fresh boot, and with Muse momentarily not ready
+     * that rejected the press outright ("no memory to keep a note"). A
+     * reduced buffer still keeps the start of the note and admits the
+     * press; take() bounds the kept copy to s_rec_cap and streams the rest
+     * live. Every failed rung logs free + largest block, so a recurrence
+     * is diagnosable from the log alone. */
+    s_rec = NULL;
+    s_rec_cap = 0;
+    s_rec_truncated = false;
+    s_rec_arena = false;
+    {
+        static const size_t ladder[] = { MAX_FRAMES, 160000, 80000, 40000 };
+        for (size_t i = 0; i < sizeof(ladder) / sizeof(ladder[0]) && !s_rec; i++) {
+            /* PORT3: each rung is tried in the shared arena first (immune
+             * to the general heap's fragmentation/decay), then the heap. */
+            s_rec = muse_bigpool_alloc(ladder[i] * sizeof(int16_t));
+            s_rec_arena = s_rec != NULL;
+            if (!s_rec) {
+                s_rec = heap_caps_malloc(ladder[i] * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            }
+            if (s_rec) {
+                s_rec_cap = ladder[i];
+                if (ladder[i] < MAX_FRAMES) {
+                    ESP_LOGW(TAG, "kept-note buffer reduced: %u frames (%.1fs), free %u, largest %u",
+                             (unsigned)ladder[i], (double)ladder[i] / MUSE_AUDIO_RATE,
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                }
+            } else {
+                ESP_LOGW(TAG, "kept-note alloc failed: want %u bytes, free %u, largest %u",
+                         (unsigned)(ladder[i] * sizeof(int16_t)),
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            }
+        }
+    }
+    if (s_rec) {
+        ESP_LOGI(TAG, "kept-note buffer: %u bytes from the %s",
+                 (unsigned)(s_rec_cap * sizeof(int16_t)), s_rec_arena ? "arena" : "heap");
+    }
     if (!s_rec) {
-        ESP_LOGE(TAG, "no memory to keep a note");
+        ESP_LOGE(TAG, "no memory to keep a note (free %u, largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     }
 #endif
     if (!ready && !s_rec) {

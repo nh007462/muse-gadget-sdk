@@ -146,16 +146,71 @@
  * several times slower: on the ESP32-S31 a 480 px stream with three such
  * blocks in LP RAM took 170 ms a frame instead of 30. Falls back to main
  * SRAM (MALLOC_CAP_DMA, which LP RAM lacks). Elsewhere plain malloc. Blocks
- * are freed with free() either way. */
+ * are freed with free() either way.
+ *
+ * PORT4: large blocks — above all the DPB pictures (55,343 B each at
+ * 192x192, several allocated at once when a sequence parameter set
+ * activates) — are served by the muse component's bigpool arena when
+ * it is linked in, not by the general PSRAM heap. On an aged heap the
+ * contiguous blocks the DPB needs stop existing, SPS activation fails
+ * and decode silently returns errors without ever producing a picture
+ * (the PORT3 black-screen bug: the local player recovered only when
+ * the chat session's idle disconnect freed ~390 KB of general heap).
+ * The arena is one early, unfragmented block with its own free list,
+ * so the DPB's blocks are there whenever the arena has room; when it
+ * does not (or no arena is linked), the old heap path runs unchanged.
+ * Small blocks keep the heap path. Every free goes through
+ * h264bsdFreeMem(), which routes a pointer back to whichever allocator
+ * owns it (muse_bigpool_release checks ownership), so alloc/free stay
+ * paired even when the arena declined a block. The bigpool symbols
+ * are weak: tinyh264 must not depend on the muse component (muse
+ * PRIV_REQUIRES tinyh264, not the other way round), and builds
+ * without the arena keep the old behaviour. */
 #if defined(ESP_PLATFORM)
 #include "sdkconfig.h"
 #endif
 #if defined(ESP_PLATFORM) && CONFIG_SPIRAM
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+
+extern void *muse_bigpool_alloc(size_t n) __attribute__((weak));
+extern void muse_bigpool_release(void *p) __attribute__((weak));
+
+/* Blocks at least this large try the arena first. */
+#define H264BSD_ARENA_MIN 8192
+
 static inline void *h264bsdMalloc(size_t n)
 {
+    if (n >= H264BSD_ARENA_MIN && muse_bigpool_alloc) {
+        void *p = muse_bigpool_alloc(n);
+        if (p) {
+            /* Rate-limited proof for the serial log: the first
+             * arena-served block in this TU, then every 64th. */
+            static uint32_t s_arena_served;
+            if ((s_arena_served++ & 63) == 0) {
+                ESP_LOGI("h264bsd", "bigpool-served block %u B (hit %u)",
+                         (unsigned)n, (unsigned)s_arena_served);
+            }
+            return p;
+        }
+    }
     void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return p ? p : heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA);
+}
+
+/* Free a block from h264bsdMalloc/h264bsdMallocHot: arena blocks go
+ * back to the arena, heap blocks to the heap (muse_bigpool_release
+ * decides by ownership; without an arena linked it is plain free()). */
+static inline void h264bsdFreeMem(void *p)
+{
+    if (!p) {
+        return;
+    }
+    if (muse_bigpool_release) {
+        muse_bigpool_release(p);
+    } else {
+        free(p);
+    }
 }
 /* The two small blocks used for every macroblock (the macroblock layer and
  * the slice group map): main SRAM when it has room, which is a little faster
@@ -168,6 +223,10 @@ static inline void *h264bsdMallocHot(size_t n)
 #else
 #define h264bsdMalloc(n) malloc(n)
 #define h264bsdMallocHot(n) malloc(n)
+static inline void h264bsdFreeMem(void *p)
+{
+    free(p);
+}
 #endif
 
 /* macro to allocate memory */
@@ -179,7 +238,7 @@ static inline void *h264bsdMallocHot(size_t n)
 /* macro to free allocated memory */
 #define FREE(ptr) \
 { \
-    free((ptr)); (ptr) = NULL; \
+    h264bsdFreeMem((ptr)); (ptr) = NULL; \
 }
 
 #define ALIGN(ptr, bytePos) \

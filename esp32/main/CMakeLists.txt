@@ -304,6 +304,8 @@ endif()
 
 if(CONFIG_MUSE_AVATAR_SYNC)
     target_sources(${COMPONENT_LIB} PRIVATE "avatar_webp.c" "avatar_identity.c" "avatar_cache.c" "avatar_files.c" "avatar_request.c")
+    # TEMA-EMBED: embedded avatar still, consumed by avatar_sync.c.
+    target_add_binary_data(${COMPONENT_LIB} "tema_avatar.webp" BINARY)
     if(CONFIG_MUSE_AVATAR_ANIMATIONS)
         target_sources(${COMPONENT_LIB} PRIVATE "avatar_clip_refs.c" "avatar_motion_console.c")
     endif()

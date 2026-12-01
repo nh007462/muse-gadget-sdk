@@ -2464,6 +2464,19 @@ static void feed_lines(stream_t *s, const uint8_t *data, size_t len, void (*fn)(
         }
         s->len = 0;
         s->overflow = false;
+        /* PORT3: a buffer grown for one long line (doubling up to
+         * SUB_LINE_MAX) shrinks back to NDJSON_LINE_MAX as soon as the
+         * line has been consumed. Six streams growing and never
+         * shrinking pinned up to ~1.4 MB for the rest of the boot —
+         * the measured cause of the session free-PSRAM decay
+         * (1,454K -> 190K -> 59K across one busy evening). */
+        if (s->cap > NDJSON_LINE_MAX) {
+            char *shrunk = static_cast<char *>(heap_caps_realloc(s->line, NDJSON_LINE_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (shrunk) {
+                s->line = shrunk;
+                s->cap = NDJSON_LINE_MAX;
+            }
+        }
     }
 }
 

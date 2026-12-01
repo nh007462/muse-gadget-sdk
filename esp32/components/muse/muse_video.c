@@ -1107,6 +1107,11 @@ static bool start_tasks(void)
     s_au = heap_caps_malloc(AU_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_frames || !s_slots || !s_au) {
         ESP_LOGE(TAG, "no memory");
+        /* PORT3: hand back whatever was created, so a retry after a
+         * failed start does not leak the queue/semaphore/AU buffer. */
+        if (s_frames) { vQueueDelete(s_frames); s_frames = NULL; }
+        if (s_slots) { vSemaphoreDelete(s_slots); s_slots = NULL; }
+        heap_caps_free(s_au); s_au = NULL;
         return false;
     }
     if (xTaskCreatePinnedToCore(show_task, "video_show", 3072, NULL, MUSE_UI_PRIORITY, NULL, MUSE_UI_CORE) != pdPASS ||

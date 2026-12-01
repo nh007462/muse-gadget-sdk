@@ -67,7 +67,7 @@ if(CONFIG_MUSE_ENABLED)
         # The LVGL UI's fonts, as the TTFs LVGL builds them from (eink/fonts/).
         list(APPEND embed "eink/fonts/montserrat.ttf" "eink/fonts/symbols.ttf" "eink/fonts/unscii.ttf")
     else()
-        list(APPEND srcs "muse_ui.c" "muse_options_ui.c" "muse_menu.c" "muse_settings_ui.c" "muse_keypad.c" "muse_lv_mem.c")
+        list(APPEND srcs "muse_ui.c" "muse_options_ui.c" "muse_menu.c" "muse_settings_ui.c" "muse_keypad.c" "muse_lv_mem.c" "muse_extra.c" "muse_bigpool.c" "muse_gif.c" "muse_gif.c")
     endif()
     if(CONFIG_MUSE_HATCH)
         list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp" "muse_options_json.c")
@@ -93,6 +93,11 @@ if(CONFIG_MUSE_ENABLED)
     elseif(CONFIG_MUSE_CJK_FONT)
         list(APPEND srcs "fonts/muse_font_cjk_16.c")
     endif()
+    # CLOCKFIX2: the clock tile's large generated subset fonts (lv_font_conv).
+    # PORT5: plus the Pomodoro tile's small CJK label subset.
+    list(APPEND srcs "fonts/muse_font_time_108.c" "fonts/muse_font_date_30.c"
+                     "fonts/muse_font_wx_46.c" "fonts/muse_font_wx_34.c"
+                     "fonts/muse_font_pomo_30.c")
     if(CONFIG_MUSE_LATIN_FONT)
         list(APPEND srcs "fonts/muse_font_latin_16.c")   # captions with accented letters
     endif()
@@ -272,12 +277,12 @@ endif()
 set(muse_priv_requires
     esp_timer esp_driver_usb_serial_jtag esp_psram nvs_flash esp_pm esp_event esp_netif
     bt esp-tls mbedtls esp_app_format esp_http_client network_proxy
-    noise_core minimp3 muse_vstream tinyh264 libvpx_vp8 muse_mirror capabilities_registry
+    noise_core minimp3 tinyh264 libvpx_vp8 muse_mirror capabilities_registry
     esp_lcd esp_adc esp_driver_i2s esp_driver_ledc esp_driver_spi esp_driver_uart esp_wifi
     esp_driver_pcnt efuse
     # The Sticky's microSD (CONFIG_MUSE_STICKY_SD). Requirements are resolved
     # before Kconfig values exist, so these can't depend on it; only the code does.
-    fatfs esp_driver_sdspi sdmmc)
+    fatfs esp_driver_sdspi sdmmc cjson lwip)
 list(APPEND muse_priv_requires camera)
 # The P4 camera's JPEG encoder; Kconfig is not loaded yet when requirements expand.
 if(IDF_TARGET STREQUAL "esp32p4")
@@ -296,7 +301,7 @@ idf_component_register(
     EMBED_FILES ${embed}
     LDFRAGMENTS "linker.lf"   # CONFIG_MUSE_STATIC_BUFFERS_IN_PSRAM
     WHOLE_ARCHIVE   # muse_lv_mem.c provides symbols only LVGL references
-    REQUIRES esp_driver_gpio esp_driver_i2c
+    REQUIRES esp_driver_gpio esp_driver_i2c muse_vstream
     PRIV_REQUIRES ${muse_priv_requires}
 )
 

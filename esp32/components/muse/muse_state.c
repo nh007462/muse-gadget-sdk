@@ -39,6 +39,10 @@ static volatile float s_level;
 static volatile float s_progress;
 static volatile int64_t s_last_poke_us;
 static volatile int64_t s_happy_until_us;
+static volatile int64_t s_dizzy_until_us;
+static volatile float s_tilt;
+static volatile int64_t s_tilt_at_us;
+static volatile bool s_singing;
 #if CONFIG_MUSE_REPLY_NOTIFY
 static volatile int64_t s_flash_start_us;   /* 0 = no reply flash */
 #endif
@@ -340,4 +344,47 @@ float muse_state_happiness(void)
     }
     /* Ease out over the last 0.4 s. */
     return left > 0.4f ? 1.0f : left / 0.4f;
+}
+
+#define DIZZY_SECS 2.5f
+
+void muse_state_make_dizzy(void)
+{
+    s_dizzy_until_us = esp_timer_get_time() + (int64_t)(DIZZY_SECS * 1e6f);
+    muse_state_poke();
+}
+
+float muse_state_dizziness(void)
+{
+    float left = (float)(s_dizzy_until_us - esp_timer_get_time()) / 1e6f;
+    if (left <= 0) {
+        return 0;
+    }
+    return left > 0.4f ? 1.0f : left / 0.4f;
+}
+
+void muse_state_set_tilt(float tilt)
+{
+    if (tilt > 1.0f) tilt = 1.0f;
+    if (tilt < -1.0f) tilt = -1.0f;
+    s_tilt = tilt;
+    s_tilt_at_us = esp_timer_get_time();
+}
+
+float muse_state_tilt(void)
+{
+    if (esp_timer_get_time() - s_tilt_at_us > 1500000) {
+        return 0;
+    }
+    return s_tilt;
+}
+
+void muse_state_set_singing(bool on)
+{
+    s_singing = on;
+}
+
+float muse_state_singing(void)
+{
+    return s_singing ? 1.0f : 0.0f;
 }

@@ -1,5 +1,35 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 
+/*
+ * Tema, the Muse of this board, as 128x128 pixel art.
+ *
+ * Shape: a chibi plush figure that is almost all head. A wide slate-teal
+ * bob makes up the top ~80% of her height: a broad, flattish crown with
+ * two small whorl bumps, sides that fall nearly straight, and a pointed
+ * flick kicking OUT on both sides at cheek level (her widest point, ~55%
+ * of the way down). Two pointed strands hang in front of her shoulders,
+ * and the back hair ends in dark pointed flaps. A zigzag fringe with one
+ * long point right of centre cuts into a wide pale face. Below the chin
+ * is a small stub of a body, about half the hair's width: a beige jacket
+ * over a navy top with a white collar and a thin chain belt, black
+ * shorts and small dark boots.
+ *
+ * Colours: slate-teal hair (#7b9b9c) with a deep teal outline, pale
+ * peach skin, pink blush, a tiny orange mouth. Her eyes are the
+ * giveaway: huge upright ovals, black above and pale green below, one
+ * white shine, a thick upper lash with a flick at the outer corner, thin
+ * brows.
+ *
+ * Personality: deadpan and sharp-tongued on the surface, earnest
+ * underneath. The resting mouth is a tiny flat line; only the pet
+ * reaction (^^ eyes, a grin, floating hearts) lets the softer side show.
+ *
+ * The outline of the hair, the face and the body comes from polygons
+ * traced from her reference artwork (in 1/8 grid px), rasterised every
+ * frame through a small deformation (breathing, squash, lean, bob, hop),
+ * so the silhouette stays hers while she moves.
+ */
+
 #include "muse_pixel.h"
 #include "muse_speaking.h"
 
@@ -18,20 +48,20 @@
 enum {
     C_BG = 0,
     C_OUT,       /* outline */
-    C_OUT2,      /* soft outline where the hood tucks around the face */
-    C_BD,        /* fur dark */
-    C_BM,        /* fur mid */
-    C_BL,        /* fur light */
-    C_BH,        /* fur highlight */
+    C_OUT2,      /* inner hair lines, where the hair meets the face */
+    C_BD,        /* hair dark */
+    C_BM,        /* hair mid */
+    C_BL,        /* hair light */
+    C_BH,        /* hair highlight */
     C_RIM,       /* state-tinted rim light */
-    C_SKIND,     /* face panel shade */
+    C_SKIND,     /* face shade */
     C_SKIN,
-    C_SKINL,
-    C_IRIS,      /* bead eyes */
+    C_BELT,      /* light blue: zip and belt chain */
+    C_IRIS,      /* eye, black upper half; shorts, boots */
+    C_IRIS2,     /* eye, pale green lower half */
     C_SHINE,
     C_BROW,
     C_BLUSH,
-    C_BLUSHD,
     C_MOUTH,
     C_TONGUE,
     C_G0,        /* state glow ramp, bright ... */
@@ -45,6 +75,9 @@ enum {
     C_SHADOW,
     C_HEART,
     C_WHITE,
+    C_COAT,      /* jacket */
+    C_COATD,     /* jacket shade */
+    C_DRESS,     /* navy top */
     C_COUNT,
 };
 
@@ -71,34 +104,37 @@ static const scheme_t SCHEMES[MUSE_MODE_COUNT] = {
 /* THINKING while Muse works on a call (pose->working): warm and busy. */
 static const scheme_t WORKING_SCHEME = { { 0xfff4dc, 0xffcf7a, 0xffa23f, 0xc9651f }, 0xffb54d };
 
-/* Cream fur and a peach face. */
+/* Slate-teal hair, a pale face, and the beige-and-navy outfit. */
 static const uint32_t FIXED[C_COUNT] = {
     [C_BG] = 0x000000,
-    [C_OUT] = 0x3a2b22,
-    [C_OUT2] = 0x8c7560,
-    [C_BD] = 0xae987e,
-    [C_BM] = 0xcfbc9f,
-    [C_BL] = 0xe6d7bd,
-    [C_BH] = 0xf8eedc,
-    [C_SKIND] = 0xe9cba4,
-    [C_SKIN] = 0xf6dfbd,
-    [C_SKINL] = 0xfdeed6,
-    [C_IRIS] = 0x120d0b,
+    [C_OUT] = 0x16525b,
+    [C_OUT2] = 0x3e6c70,
+    [C_BD] = 0x3b6567,
+    [C_BM] = 0x7b9b9c,
+    [C_BL] = 0x90afaf,
+    [C_BH] = 0xa9c4c2,
+    [C_SKIND] = 0xf4c6ae,
+    [C_SKIN] = 0xfce2cd,
+    [C_BELT] = 0x8ccbe6,
+    [C_IRIS] = 0x221f25,
+    [C_IRIS2] = 0xd2e394,
     [C_SHINE] = 0xffffff,
-    [C_BROW] = 0x6b5444,
-    [C_BLUSH] = 0xf4aaa0,
-    [C_BLUSHD] = 0xea8f8e,
-    [C_MOUTH] = 0x3a1f1a,
+    [C_BROW] = 0x33464a,
+    [C_BLUSH] = 0xf7b4c0,
+    [C_MOUTH] = 0xec955a,
     [C_TONGUE] = 0xe86a7a,
     [C_SHADOW] = 0x16101f,
     [C_HEART] = 0xff4f8b,
     [C_WHITE] = 0xffffff,
+    [C_COAT] = 0xded0c0,
+    [C_COATD] = 0xbcab98,
+    [C_DRESS] = 0x2f5574,
 };
 
 static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
 static bool s_scheme_init;
 static uint32_t s_background;
-void muse_pixel_set_background(uint32_t rgb) {s_background=rgb&0xffffff;}
+void muse_pixel_set_background(uint32_t rgb) { s_background = rgb & 0xffffff; }
 static uint16_t s_pal[C_COUNT];
 static uint16_t s_pal_dim[C_COUNT];
 
@@ -113,37 +149,21 @@ static const uint8_t BAYER4[4][4] = {
 };
 
 /*
- * The per-pixel work is fixed point (Q12: ONE = 1.0), with tables for the
- * powers and roots: chips without an FPU (ESP32-C6) emulate float in
- * software, which made a frame take 250 ms. At 64 px the quantisation is
- * invisible.
+ * The per-pixel work is fixed point (Q12: ONE = 1.0), with a table for the
+ * square root: chips without an FPU (ESP32-C6) emulate float in software.
+ * Floats are used per frame, per row and per polygon edge only.
  */
 #define Q 12
 #define ONE (1 << Q)
 #define QF(v) ((int32_t)((v) * ONE))
-#define POW_LUT_N 256
-#define POW_LUT_MAX_Q QF(1.2f)          /* body_field() bails out beyond this */
 #define SQRT_LUT_N 1024                 /* indexed by x >> 2 */
-static int16_t s_pow_dome[POW_LUT_N + 1];   /* |u|^2.7 */
-static int16_t s_pow_base[POW_LUT_N + 1];   /* |u|^3.6 */
 static int16_t s_sqrt[SQRT_LUT_N + 1];
 
 static void init_luts(void)
 {
-    for (int i = 0; i <= POW_LUT_N; i++) {
-        float u = (float)i * POW_LUT_MAX_Q / POW_LUT_N / ONE;
-        s_pow_dome[i] = (int16_t)(powf(u, 2.7f) * ONE);
-        s_pow_base[i] = (int16_t)(powf(u, 3.6f) * ONE);
-    }
     for (int i = 0; i <= SQRT_LUT_N; i++) {
         s_sqrt[i] = (int16_t)(sqrtf((float)i / SQRT_LUT_N) * ONE);
     }
-}
-
-/* a in [0, POW_LUT_MAX_Q] */
-static inline int32_t pow_q(const int16_t *lut, int32_t a)
-{
-    return lut[(a * (POW_LUT_N * 65536 / POW_LUT_MAX_Q)) >> 16];
 }
 
 /* sqrt of x in [0, ONE] */
@@ -252,6 +272,14 @@ static inline uint8_t get_px(int x, int y)
     return C_BG;
 }
 
+static inline uint8_t get_mask(int x, int y)
+{
+    if ((unsigned)x < W && (unsigned)y < H) {
+        return s_mask[y * W + x];
+    }
+    return 0;
+}
+
 static inline int iround(float v)
 {
     return (int)floorf(v + 0.5f);
@@ -330,7 +358,7 @@ static float eyes_update(const muse_pose_t *p, float dt)
 
     float tgx = e->tgx, tgy = e->tgy;
     if (p->mode == MUSE_MODE_THINKING && p->working > 0.5f) {
-        /* Eyes down on the busy paws, scanning along. */
+        /* Eyes down on the busy hands, scanning along. */
         tgx = 0.35f * sinf(p->mode_t * 2.1f);
         tgy = 0.45f;
     } else switch (p->mode) {
@@ -401,7 +429,7 @@ static void draw_rings(float cx, float cy, float t, float level, float speed)
 {
     for (int k = 0; k < 2; k++) {
         float ph = fracf(t * speed + k * 0.5f);
-        float r = 20 + ph * 11;
+        float r = 44 + ph * 18;
         float fade = (1 - ph) * (0.35f + level);
         int n = (int)(r * 2.2f);
         for (int i = 0; i < n; i++) {
@@ -430,7 +458,7 @@ static void draw_shadow(float cx, float y, float half_w)
     }
 }
 
-/* Stable per-position hash (0..65535) so fur tufts don't shimmer as the avatar moves. */
+/* Stable per-position hash (0..65535) so hair strands don't shimmer as she moves. */
 static inline int32_t hash16(int x, int y)
 {
     uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
@@ -438,53 +466,141 @@ static inline int32_t hash16(int x, int y)
     return (int32_t)((h ^ (h >> 16)) & 0xffff);
 }
 
-/*
- * The avatar: a tall furry hood shaped like a rounded bullet, with a smooth peach
- * face panel, bead eyes, rosy cheeks, stubby arms and two little feet.
- */
+/* ---------------------------------------------------------------------------
+ * The figure
+ *
+ * Outlines traced from the reference, in 1/8 grid px relative to the top
+ * centre of the figure (x: 0 = centre line, y: 0 = top of the hair). The
+ * whole figure is FIG_H = 98 px tall and 76.5 px wide (w/h = 0.78), so on
+ * the 128 stage it stands centred at x = 64 from y = 14 to its soles at
+ * y = 112. The hair is widest (the cheek flicks, x = +-38) at y ~ 55, 57%
+ * of the way down; below the chin (~72%) only the body stub (half the
+ * hair's width) and the two front strands remain.
+ * ------------------------------------------------------------------------- */
+
+#define FIG_H 98.0f
+#define FIG_HAIR_A 38.0f      /* hair half width at the flicks */
+
+static const int16_t HAIR_PT[][2] = {
+    { 40, 1 }, { 61, 2 }, { 82, 9 }, { 173, 72 }, { 223, 119 }, { 258, 170 }, { 278, 220 },
+    { 291, 301 }, { 292, 388 }, { 306, 441 }, { 303, 449 }, { 285, 456 }, { 296, 480 },
+    { 287, 486 }, { 257, 490 }, { 244, 517 }, { 241, 556 }, { 232, 580 }, { 209, 607 },
+    { 178, 625 }, { 170, 622 }, { 171, 602 }, { 166, 598 }, { 135, 628 }, { 117, 631 },
+    { 109, 610 }, { 96, 608 }, { 85, 599 }, { 88, 581 }, { 70, 540 }, { -90, 540 },
+    { -106, 571 }, { -110, 574 }, { -120, 629 }, { -153, 624 }, { -182, 602 }, { -190, 614 },
+    { -197, 615 }, { -220, 599 }, { -243, 570 }, { -250, 547 }, { -251, 506 }, { -257, 490 },
+    { -295, 482 }, { -296, 476 }, { -285, 455 }, { -303, 449 }, { -306, 444 }, { -285, 361 },
+    { -280, 259 }, { -258, 177 }, { -240, 138 }, { -212, 100 }, { -183, 68 }, { -149, 43 },
+    { -63, 3 }, { -39, 2 }, { -3, 12 },
+};
+
+/* The face: wide and pale, cut at the top by the zigzag fringe (its long
+ * point sits right of centre, at x ~ +1). Traced, then widened by one grid
+ * px a side at the cheeks for a broader face. */
+static const int16_t FACE_PT[][2] = {
+    { -127, 228 }, { -122, 230 }, { -117, 255 }, { -102, 294 }, { -75, 330 }, { -48, 350 },
+    { -38, 349 }, { -25, 341 }, { 2, 367 }, { 9, 370 }, { 28, 369 }, { 38, 363 }, { 58, 319 },
+    { 79, 258 }, { 85, 261 }, { 86, 290 }, { 76, 331 }, { 79, 340 }, { 88, 346 }, { 97, 346 },
+    { 105, 342 }, { 112, 329 }, { 134, 307 }, { 147, 282 }, { 152, 282 }, { 167, 313 },
+    { 203, 357 }, { 207, 367 }, { 206, 403 }, { 200, 424 }, { 186, 463 }, { 168, 495 },
+    /* the chin: a smooth arc (the raw trace was ragged here) */
+    { 171, 506 }, { 165, 522 }, { 150, 534 }, { 125, 544 }, { 94, 553 }, { 63, 560 },
+    { 31, 565 }, { 0, 567 }, { -31, 566 }, { -63, 562 }, { -94, 555 }, { -125, 545 },
+    { -151, 532 }, { -167, 518 }, { -169, 502 }, { -162, 486 }, { -183, 435 },
+    { -193, 395 }, { -193, 356 }, { -187, 326 }, { -175, 300 }, { -162, 274 },
+};
+
+/* The body stub below the chin, down to the two small boots. Its top runs
+ * up behind the chin so the head sits on the collar, never floating. */
+static const int16_t BODY_PT[][2] = {
+    { -108, 571 }, { -100, 536 }, { 86, 536 }, { 88, 582 }, { 85, 599 }, { 96, 608 },
+    { 109, 610 }, { 114, 628 }, { 121, 635 }, { 133, 723 }, { 130, 746 }, { 121, 768 },
+    { 107, 777 }, { 92, 782 }, { 62, 783 }, { 46, 776 }, { 11, 743 }, { -1, 739 }, { -13, 742 },
+    { -36, 761 }, { -46, 775 }, { -65, 783 }, { -94, 782 }, { -119, 772 }, { -133, 746 },
+    { -136, 721 }, { -127, 654 }, { -123, 632 }, { -116, 620 },
+};
+
+#define NPT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#define POLY_MAX 64
+
+/* Inner hair lines (strand partings and the two whorls), figure units. */
+static const int8_t STRANDS[][4][2] = {
+    /* x, y pairs; a polyline of up to 4 points, unused points = {0, 0} */
+    { { -21, 16 }, { -24, 28 }, { -26, 45 }, { 0, 0 } },
+    { { 18, 14 }, { 24, 22 }, { 26, 36 }, { 0, 0 } },
+    { { -12, 22 }, { -15, 30 }, { 0, 0 }, { 0, 0 } },
+    { { 9, 26 }, { 10, 33 }, { 0, 0 }, { 0, 0 } },
+    { { -9, 3 }, { -7, 2 }, { -4, 3 }, { 0, 0 } },
+    { { 5, 3 }, { 7, 2 }, { 10, 3 }, { 0, 0 } },
+};
+
 typedef struct {
-    float cx, cy;   /* body centre */
-    float a, b;     /* half width, half height */
-    float fx, fy;   /* face panel centre */
-    float fa, fb;   /* face panel half extents */
+    float cx;          /* centre line */
+    float foot;        /* soles */
+    float sx, sy;      /* breathing / squash */
+    float lean;        /* sideways shift of the head (a shear) */
+    float bob;         /* vertical motion of the head only */
+    float hop;         /* whole-figure lift */
+    float top;         /* top of the hair */
+    float cy;          /* centre of the hair mass */
+    float a;           /* hair half width */
 } avatar_t;
 
-/* Per-row parts of the body and face fields, in Q12. */
-typedef struct {
-    int32_t v;          /* body: normalised y */
-    int32_t inv_a;      /* 1 / half width at this row */
-    const int16_t *lut;
-    bool body;          /* |v| inside the table */
-    int32_t v_pow;      /* |v|^n */
-    int32_t fv, fv4;    /* face: normalised y, and its 4th power */
-} row_t;
-
-static inline void row_setup(const avatar_t *j, float y, row_t *r)
+/* Figure units -> grid. The soles stay planted; lean and bob grow toward
+ * the top of the head. */
+static void avatar_xf(const avatar_t *j, float dx, float dy, float *ox, float *oy)
 {
-    float v = (y - j->cy) / j->b;
-    float a = j->a * (1 + 0.07f * clampf(v, -1, 1));   /* widens a touch at the base */
-    r->v = QF(v);
-    r->inv_a = QF(1.0f / a);
-    r->lut = v < 0 ? s_pow_dome : s_pow_base;
-    r->body = abs(r->v) <= POW_LUT_MAX_Q;
-    r->v_pow = r->body ? pow_q(r->lut, abs(r->v)) : 0;
-    float fv = clampf((y - j->fy) / j->fb, -8, 8);
-    r->fv = QF(fv);
-    r->fv4 = QF(fminf(fv * fv * fv * fv, 16));
+    float w = clampf((FIG_H - dy) / FIG_H, 0, 1);
+    *ox = j->cx + dx * j->sx + j->lean * w;
+    *oy = j->foot + (dy - FIG_H) * j->sy + j->bob * w - j->hop;
 }
 
-/* Superellipse field for the body: round dome on top, squarer bottom. */
-static inline int32_t body_field(const row_t *r, int32_t dx, int32_t *ux)
+/* Scanline fill (even-odd, pixel centres) of a traced outline into the part mask. */
+static void fill_poly(const avatar_t *j, const int16_t (*pt)[2], int n, uint8_t id)
 {
-    int32_t u = (dx * r->inv_a) >> Q;
-    *ux = u;
-    if (!r->body || abs(u) > POW_LUT_MAX_Q) {
-        return 2 * ONE;
+    float vx[POLY_MAX], vy[POLY_MAX], xs[POLY_MAX];
+    float ymin = 1e9f, ymax = -1e9f;
+    if (n > POLY_MAX) {
+        n = POLY_MAX;
     }
-    return pow_q(r->lut, abs(u)) + r->v_pow;
+    for (int i = 0; i < n; i++) {
+        avatar_xf(j, pt[i][0] * 0.125f, pt[i][1] * 0.125f, &vx[i], &vy[i]);
+        ymin = fminf(ymin, vy[i]);
+        ymax = fmaxf(ymax, vy[i]);
+    }
+    int y0 = (int)floorf(ymin), y1 = (int)ceilf(ymax);
+    y0 = y0 < 0 ? 0 : y0;
+    y1 = y1 >= H ? H - 1 : y1;
+    for (int y = y0; y <= y1; y++) {
+        float yc = y + 0.5f;
+        int nx = 0;
+        for (int i = 0; i < n; i++) {
+            int k = i + 1 == n ? 0 : i + 1;
+            float ya = vy[i], yb = vy[k];
+            if ((ya <= yc) == (yb <= yc)) {
+                continue;
+            }
+            float x = vx[i] + (yc - ya) / (yb - ya) * (vx[k] - vx[i]);
+            int s = nx++;
+            while (s > 0 && xs[s - 1] > x) {
+                xs[s] = xs[s - 1];
+                s--;
+            }
+            xs[s] = x;
+        }
+        for (int i = 0; i + 1 < nx; i += 2) {
+            int xa = (int)ceilf(xs[i] - 0.5f), xb = (int)ceilf(xs[i + 1] - 0.5f) - 1;
+            xa = xa < 0 ? 0 : xa;
+            xb = xb >= W ? W - 1 : xb;
+            for (int x = xa; x <= xb; x++) {
+                s_mask[y * W + x] = id;
+            }
+        }
+    }
 }
 
-/* Fur tone from a surface normal, with vertical streaks for texture. */
+/* Hair tone from a fake surface normal, with vertical streaks for strands.
+ * Her hair reads as one flat slate-teal, so the ramp stays mostly mid. */
 static uint8_t fur(int32_t nx, int32_t ny, int x, int y, int ox, int oy)
 {
     int32_t r2 = (nx * nx + ny * ny) >> Q;
@@ -493,16 +609,63 @@ static uint8_t fur(int32_t nx, int32_t ny, int x, int y, int ox, int oy)
     int32_t b = bayer_q(x, y);
     int rx = x - ox, ry = y - oy;
     int32_t streak = (hash16(rx, (ry + (rx & 1) * 2) / 3) >> 4) - ONE / 2;
-    int32_t lv = l + (((b - ONE / 2) * QF(0.2f)) >> Q) + ((streak * QF(0.22f)) >> Q);
-    if (r2 > QF(0.86f) && ((nx * QF(0.6f) + ny * QF(0.8f)) >> Q) > QF(0.72f) && b < QF(0.4f)) {
-        return C_RIM;
+    int32_t lv = l + QF(0.15f) + (((b - ONE / 2) * QF(0.2f)) >> Q) + ((streak * QF(0.16f)) >> Q);
+    return lv > QF(1.40f) ? C_BH : lv > QF(1.15f) ? C_BL : lv > QF(0.05f) ? C_BM : C_BD;
+}
+
+/* Jacket tone from the same fake normal: two flat tones are enough. */
+static uint8_t coat(int32_t nx, int32_t ny, int x, int y)
+{
+    int32_t r2 = (nx * nx + ny * ny) >> Q;
+    int32_t nz = r2 >= ONE ? 0 : sqrt_q(ONE - r2);
+    int32_t l = (-QF(0.40f) * nx - QF(0.50f) * ny + QF(0.76f) * nz) >> Q;
+    int32_t b = bayer_q(x, y);
+    int32_t lv = l + (((b - ONE / 2) * QF(0.2f)) >> Q);
+    return lv > QF(0.30f) ? C_COAT : C_COATD;
+}
+
+/* The outfit, by region, in figure units (Q12; dx from the centre line,
+ * dy from the top of the hair). The chin covers the stub down to dy ~ 70. */
+static uint8_t outfit(int32_t dx, int32_t dy, int x, int y)
+{
+    int32_t ax = dx < 0 ? -dx : dx;
+    if (dy >= QF(94.6f)) {
+        return C_BROW;                         /* boots, dark slate */
     }
-    return lv > QF(0.95f) ? C_BH : lv > QF(0.62f) ? C_BL : lv > QF(0.28f) ? C_BM : C_BD;
+    if (dy >= QF(93.6f)) {
+        return C_IRIS;                         /* boot tops: one straight line under the skin */
+    }
+    if (dy >= QF(91.6f)) {
+        /* below the jacket hem: a glimpse of leg above the boots */
+        return ax > QF(1.6f) ? C_SKIN : C_IRIS;
+    }
+    if (ax < QF(7.4f)) {
+        if (dy < QF(72.6f) && ax > QF(1.6f)) {
+            return C_WHITE;                    /* collar points either side of the neck */
+        }
+        if (dy < QF(81.0f)) {
+            return ax < QF(0.8f) && dy > QF(71.0f) && dy < QF(78.6f) ? C_BELT : C_DRESS;   /* zip */
+        }
+        return C_IRIS;                         /* shorts (the belt is stamped on later) */
+    }
+    if (ax < QF(8.2f)) {
+        return C_COATD;                        /* lapel edge */
+    }
+    int32_t adx = ax - QF(10.6f), ddy = dy - QF(78.6f), ddy2 = dy - QF(81.6f);
+    if (adx > -QF(0.7f) && adx < QF(0.7f) &&
+        ((ddy > -QF(0.7f) && ddy < QF(0.7f)) || (ddy2 > -QF(0.7f) && ddy2 < QF(0.7f)))) {
+        return C_COATD;                        /* buttons */
+    }
+    if (dy > QF(86.0f) && dy < QF(86.9f) && ax > QF(9.4f) && ax < QF(14.6f)) {
+        return C_COATD;                        /* pocket flap */
+    }
+    int32_t nx = (dx * QF(1.0f / 17.0f)) >> Q, ny = ((dy - QF(84.0f)) * QF(1.0f / 15.0f)) >> Q;
+    return coat(nx, ny, x, y);
 }
 
 typedef struct {
     float x, y;
-    float angle;    /* radians; positive tips the bottom outward to the right */
+    float angle;    /* radians; the hand end points along (-sin, cos): 0 = straight down */
 } limb_t;
 
 /* A limb ellipse, set up for Q12 hit tests. */
@@ -534,23 +697,42 @@ static inline bool in_limb(const limb_q_t *l, int32_t x, int32_t y, int32_t *lx,
     return u * u + v * v <= ONE * ONE;
 }
 
-enum { M_NONE, M_BODY, M_ARM, M_FOOT, M_FACE };
+/* M_BACK is the dark back hair, split off from M_HAIR while shading so
+ * the front locks get an outline where they cross it. */
+enum { M_NONE, M_BODY, M_HAIR, M_FACE, M_ARM, M_BACK };
 
-static void draw_avatar(const avatar_t *j, const limb_t arms[2], const limb_t feet[2])
+#define ARM_RX 4.2f
+#define ARM_RY 8.4f
+
+static void draw_line_on(float x0, float y0, float x1, float y1, uint8_t on, uint8_t c)
+{
+    int n = (int)(fmaxf(fabsf(x1 - x0), fabsf(y1 - y0)) + 1);
+    for (int i = 0; i <= n; i++) {
+        float t = (float)i / n;
+        int x = iround(x0 + (x1 - x0) * t - 0.5f), y = iround(y0 + (y1 - y0) * t - 0.5f);
+        if (get_mask(x, y) == on) {
+            px(x, y, c);
+        }
+    }
+}
+
+static void draw_avatar(const avatar_t *j, const limb_t arms[2])
 {
     memset(s_mask, 0, sizeof(s_mask));
-    limb_q_t arm_q[2], foot_q[2];
+    fill_poly(j, BODY_PT, NPT(BODY_PT), M_BODY);
+    fill_poly(j, HAIR_PT, NPT(HAIR_PT), M_HAIR);
+    fill_poly(j, FACE_PT, NPT(FACE_PT), M_FACE);
+
+    limb_q_t arm_q[2];
     for (int i = 0; i < 2; i++) {
-        limb_setup(&arms[i], 2.9f, 5.2f, &arm_q[i]);
-        limb_setup(&feet[i], 4.4f, 2.6f, &foot_q[i]);
+        limb_setup(&arms[i], ARM_RX, ARM_RY, &arm_q[i]);
     }
-    /* Only rows/columns that can hold the avatar are shaded. */
-    int x0 = (int)(j->cx - j->a * 1.1f - 8), x1 = (int)(j->cx + j->a * 1.1f + 8);
-    int y0 = (int)(j->cy - j->b - 8), y1 = (int)(j->cy + j->b + 5);
-    /* Raised/outstretched paws can reach beyond the body's old shading box. */
+    /* Only rows/columns that can hold the figure are shaded. */
+    int x0 = (int)(j->cx - j->a - 6), x1 = (int)(j->cx + j->a + 6);
+    int y0 = (int)(j->top - 3), y1 = (int)(j->foot - j->hop + 3);
     for (int i = 0; i < 2; i++) {
-        int lx = (int)(arms[i].x - 6), rx = (int)(arms[i].x + 6);
-        int ty = (int)(arms[i].y - 6), by = (int)(arms[i].y + 6);
+        int lx = (int)(arms[i].x - 11), rx = (int)(arms[i].x + 11);
+        int ty = (int)(arms[i].y - 11), by = (int)(arms[i].y + 11);
         if (lx < x0) x0 = lx;
         if (rx > x1) x1 = rx;
         if (ty < y0) y0 = ty;
@@ -560,88 +742,146 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2], const limb_t fe
     y0 = y0 < 0 ? 0 : y0;
     x1 = x1 >= W ? W - 1 : x1;
     y1 = y1 >= H ? H - 1 : y1;
+
     int ox = iround(j->cx), oy = iround(j->cy);
-    int32_t cx = QF(j->cx), fcx = QF(j->fx), inv_fa = QF(1.0f / j->fa);
+    int32_t cxq = QF(j->cx);
+    int32_t inv_sx = QF(1.0f / j->sx), inv_a = QF(1.0f / j->a);
+    float hair_hb = 40.0f * j->sy;
 
     for (int y = y0; y <= y1; y++) {
-        row_t row;
-        row_setup(j, y + 0.5f, &row);
+        float yc = y + 0.5f;
+        int32_t ny = QF(clampf((yc - j->cy) / hair_hb, -1, 1));
+        /* Figure-space y of this row (the head's bob is small enough to ignore here). */
+        int32_t dyl = QF((yc - j->foot + j->hop) / j->sy + FIG_H);
         int32_t fy = y * ONE + ONE / 2;
         for (int x = x0; x <= x1; x++) {
             int32_t fx = x * ONE + ONE / 2;
             int32_t lx, ly;
 
-            /* Arms sit in front of the body. */
-            bool arm = false;
-            for (int a = 0; a < 2 && !arm; a++) {
+            /* Arms sit in front of everything: jacket sleeves. */
+            bool done = false;
+            for (int a = 0; a < 2 && !done; a++) {
                 if (in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
                     s_mask[y * W + x] = M_ARM;
-                    int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
-                    px(x, y, fur(nx, (ly * QF(0.8f)) >> Q, x, y, ox, oy));
-                    arm = true;
-                }
-            }
-            if (arm) {
-                continue;
-            }
-
-            int32_t ux, uy = row.v;
-            int32_t v = body_field(&row, fx - cx, &ux);
-            /* Fuzzy silhouette: tufts poke in and out along the edge. */
-            int32_t tuft = ((hash16(x - ox, y - oy) - 32768) * QF(0.16f)) >> 16;
-            if (v <= ONE + tuft) {
-                int32_t fu = ((fx - fcx) * inv_fa) >> Q;
-                fu = fu > 3 * ONE ? 3 * ONE : fu < -3 * ONE ? -3 * ONE : fu;
-                int32_t fu2 = (fu * fu) >> Q;
-                int32_t ff = ((fu2 * fu2) >> Q) + row.fv4;
-                int32_t b = bayer_q(x, y);
-                if (ff <= ONE) {
-                    s_mask[y * W + x] = M_FACE;
-                    int32_t fv = row.fv, fv1 = fv + QF(0.15f);
-                    uint8_t c = C_SKIN;
-                    if (fv < -QF(0.55f) && b < ((-fv - QF(0.45f)) * QF(1.8f)) >> Q) {
-                        c = C_SKIND;   /* the hood shades the top of the face */
-                    } else if (((fu2 * QF(1.4f)) >> Q) + ((fv1 * fv1) >> Q) < QF(0.32f) && b < QF(0.55f)) {
-                        c = C_SKINL;
-                    } else if (fv > QF(0.75f) && b < QF(0.4f)) {
-                        c = C_SKIND;
+                    /* The +v end of the ellipse is the hand: a jacket sleeve,
+                     * a cuff, and a round skin-coloured tip like the plush. */
+                    uint8_t c;
+                    if (ly > QF(0.46f)) {
+                        c = (a ? lx : -lx) > QF(0.35f) ? C_SKIND : C_SKIN;
+                    } else if (ly > QF(0.28f)) {
+                        c = C_COATD;
+                    } else {
+                        int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
+                        c = coat(nx, (ly * QF(0.8f)) >> Q, x, y);
                     }
                     px(x, y, c);
-                } else {
-                    s_mask[y * W + x] = M_BODY;
-                    /* Fur darkens where it tucks around the face. */
-                    if (ff < QF(1.75f) && (ff < QF(1.3f) || b < ((QF(1.75f) - ff) * QF(1.4f)) >> Q)) {
-                        px(x, y, ff < QF(1.3f) ? C_OUT2 : C_BD);
-                    } else {
-                        px(x, y, fur((ux * QF(0.95f)) >> Q, (uy * QF(0.95f)) >> Q, x, y, ox, oy));
-                    }
+                    done = true;
                 }
+            }
+            if (done) {
                 continue;
             }
 
-            for (int f = 0; f < 2; f++) {
-                if (in_limb(&foot_q[f], fx, fy, &lx, &ly)) {
-                    s_mask[y * W + x] = M_FOOT;
-                    px(x, y, ly < -QF(0.2f) ? C_BM : C_BD);
-                    break;
-                }
+            uint8_t m = s_mask[y * W + x];
+            if (m == M_NONE) {
+                continue;
             }
+            int32_t dxl = ((fx - cxq) * inv_sx) >> Q;   /* Q12 figure x (|fx - cx| < 64 px: no overflow) */
+            if (m == M_HAIR) {
+                int32_t nx = ((fx - cxq) * inv_a) >> Q;
+                nx = nx > ONE ? ONE : nx < -ONE ? -ONE : nx;
+                int32_t adx = dxl < 0 ? -dxl : dxl;
+                if (dyl > QF(60.0f) && adx > QF(31.0f) - ((dyl - QF(60.0f)) * 3) / 5) {
+                    /* The back hair hanging behind, below the cheek flicks:
+                     * a dark outer band that widens toward the bottom, as in
+                     * the artwork. The front locks stay light. */
+                    s_mask[y * W + x] = M_BACK;
+                    px(x, y, C_BD);
+                } else {
+                    px(x, y, fur((nx * QF(0.95f)) >> Q, (ny * QF(0.95f)) >> Q, x, y, ox, oy));
+                }
+            } else if (m == M_FACE) {
+                /* The fringe and the side hair cast a soft shade on the face. */
+                int near = 0;
+                for (int k = 1; k <= 2; k++) {
+                    near |= get_mask(x, y - k) == M_HAIR || get_mask(x - k, y) == M_HAIR ||
+                            get_mask(x + k, y) == M_HAIR;
+                }
+                int32_t b = bayer_q(x, y);
+                uint8_t c = C_SKIN;
+                if (near && b < QF(0.6f)) {
+                    c = C_SKIND;
+                }
+                px(x, y, c);
+            } else {
+                px(x, y, outfit(dxl, dyl, x, y));
+            }
+        }
+    }
+
+    /* The belt is stamped as fixed pixels, centred on the figure, so it is
+     * the same rows and the same links in every pose: a dark row, then two
+     * rows of light-blue chain links set off against each other. */
+    {
+        float bx, by;
+        avatar_xf(j, 0, 81.0f, &bx, &by);
+        int bcx = iround(bx), bty = iround(by);
+        for (int r = 0; r < 3; r++) {
+            for (int k = -7; k <= 6; k++) {
+                int x = bcx + k, y = bty + r;
+                if (get_mask(x, y) != M_BODY) {
+                    continue;
+                }
+                int m = k < 0 ? -k - 1 : k;   /* mirrored: 0 at the centre line */
+                bool link = (r == 1 && m <= 5 && (m & 3) != 3) || (r == 2 && m <= 6 && ((m + 2) & 3) != 3);
+                px(x, y, link ? C_BELT : C_OUT);
+            }
+        }
+    }
+
+    /* Strand partings and the two whorls on the crown. */
+    for (int s = 0; s < NPT(STRANDS); s++) {
+        for (int k = 0; k + 1 < 4; k++) {
+            if (STRANDS[s][k + 1][0] == 0 && STRANDS[s][k + 1][1] == 0) {
+                break;
+            }
+            float ax, ay, bx, by;
+            avatar_xf(j, STRANDS[s][k][0], STRANDS[s][k][1], &ax, &ay);
+            avatar_xf(j, STRANDS[s][k + 1][0], STRANDS[s][k + 1][1], &bx, &by);
+            draw_line_on(ax, ay, bx, by, M_HAIR, C_OUT2);
         }
     }
 
     /* Hard outline on the silhouette, and seams where parts overlap. */
     static const int8_t N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
-    for (int y = 0; y < H; y++) {
-        for (int x = 0; x < W; x++) {
+    for (int y = y0 > 0 ? y0 - 1 : 0; y <= y1 && y < H; y++) {
+        for (int x = x0 > 0 ? x0 - 1 : 0; x <= x1 && x < W; x++) {
             uint8_t m = s_mask[y * W + x];
-            if (m == M_NONE || m == M_FACE) {
+            if (m == M_NONE) {
                 continue;
             }
             for (int k = 0; k < 4; k++) {
-                int xx = x + N4[k][0], yy = y + N4[k][1];
-                uint8_t n = ((unsigned)xx < W && (unsigned)yy < H) ? s_mask[yy * W + xx] : M_NONE;
-                if (n == M_NONE || (m == M_ARM && (n == M_BODY || n == M_FACE)) || (m == M_BODY && n == M_FOOT)) {
+                uint8_t n = get_mask(x + N4[k][0], y + N4[k][1]);
+                if (n == m) {
+                    continue;
+                }
+                if (n == M_NONE) {
                     px(x, y, C_OUT);
+                    break;
+                }
+                if (m == M_ARM && n == M_BODY) {
+                    px(x, y, C_COATD);   /* a sleeve over the jacket: a soft seam */
+                    break;
+                }
+                /* Every edge of the hair gets the same dark line: against the
+                 * body, the face, and where a front lock crosses the back hair. */
+                if (m == M_ARM || ((m == M_HAIR || m == M_BACK) && n == M_BODY) ||
+                    (m == M_HAIR && (n == M_FACE || n == M_BACK))) {
+                    px(x, y, C_OUT);
+                    break;
+                }
+                if (m == M_FACE && n == M_BODY) {
+                    px(x, y, C_SKIND);   /* the soft line under the chin */
                     break;
                 }
             }
@@ -656,47 +896,129 @@ typedef enum {
     EYES_X,
 } eye_style_t;
 
-/* The eyes are small glossy black beads. */
-static void draw_eye(float ex, float ey, float openness, eye_style_t style, float gx, float gy)
+/* Eye bitmaps use '#' for black (iris and lash), 'g' for the pale green
+ * lower iris and 'o' for the white shine. They are drawn for the
+ * screen-left eye and mirrored for the other. */
+#define EYE_IRIS_L 5    /* the iris's columns in the left-eye bitmaps */
+#define EYE_IRIS_R 15
+
+/* When mirrored for the other eye the shine is not mirrored: both shines
+ * sit at the upper right, lit from the same side as in the artwork. */
+static void stamp_eye(const char *const *rows, int nrows, int x0, int y0, bool lid, bool mirror)
 {
-    int cx = iround(ex + gx * 0.8f), cy = iround(ey + gy * 0.7f);
+    for (int r = 0; r < nrows; r++) {
+        int len = (int)strlen(rows[r]);
+        for (int c = 0; c < len; c++) {
+            char ch = rows[r][mirror ? len - 1 - c : c];
+            if (ch == 'o' && mirror) {
+                ch = '#';
+            }
+            if (ch == '#') {
+                px(x0 + c, y0 + r, C_IRIS);
+            } else if (ch == 'g') {
+                px(x0 + c, y0 + r, C_IRIS2);
+            } else if (ch == 'o') {
+                px(x0 + c, y0 + r, lid ? C_IRIS : C_SHINE);
+            }
+        }
+        if (mirror && !lid) {
+            for (int c = 0; c < len; c++) {
+                if (rows[r][c] == 'o') {
+                    px(x0 + (len - 1 - EYE_IRIS_R) + (c - EYE_IRIS_L), y0 + r, C_SHINE);
+                }
+            }
+        }
+    }
+}
+
+/* Tema's eyes, sampled from her artwork at grid size: nearly round, a thick
+ * upper lash that slants down toward the nose and hooks down at the outer
+ * corner (the sharp, deadpan look), black above with one shine at the
+ * upper right, a pale green half-disc below. `side` is -1 for the
+ * screen-left eye, +1 for the other (drawn mirrored). */
+static void draw_eye(float ex, float ey, float openness, eye_style_t style, float gx, float gy, int side)
+{
+    int cx = iround(ex + gx * 1.2f), cy = iround(ey + gy * 1.0f);
+    bool mirror = side > 0;
+    int x0 = mirror ? cx - 7 : cx - 10;  /* the 18-wide bitmaps, centred on the iris */
 
     if (style == EYES_HAPPY) {
-        static const char *const HAPPY[] = { ".##.", "#..#" };
-        stamp(HAPPY, 2, iround(ex) - 2, iround(ey), C_IRIS, C_IRIS);
+        static const char *const HAPPY[] = { "...#####...", ".##.....##.", "##.......##" };
+        stamp(HAPPY, 3, iround(ex) - 5, iround(ey) - 1, C_IRIS, C_IRIS);
         return;
     }
     if (style == EYES_X) {
-        static const char *const XS[] = { "#..#", ".##.", ".##.", "#..#" };
-        stamp(XS, 4, iround(ex) - 2, iround(ey) - 1, C_IRIS, C_IRIS);
+        static const char *const XS[] = { "#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#" };
+        stamp(XS, 7, iround(ex) - 3, iround(ey) - 3, C_IRIS, C_IRIS);
         return;
     }
     if (openness < 0.3f) {
-        static const char *const SHUT[] = { "#..#", ".##." };
-        stamp(SHUT, 2, iround(ex) - 2, iround(ey) + 1, C_IRIS, C_IRIS);
+        static const char *const SHUT[] = { "#...............", ".############...", "...#########...." };
+        stamp_eye(SHUT, 3, iround(ex) - (mirror ? 7 : 8), iround(ey) + 1, false, mirror);
         return;
     }
 
-    static const char *const BEAD[] = { ".##.", "#o##", "####", ".##." };
-    static const char *const BIG[] = { ".##.", "#o##", "#o##", "####", ".##." };
-    const char *const *rows = style == EYES_WIDE ? BIG : BEAD;
-    int n = style == EYES_WIDE ? 5 : 4;
-    /* Lids close from the top: skip the upper rows as openness drops. */
-    int skip = iround((1 - openness) * (n - 1));
-    stamp(rows + skip, n - skip, cx - 2, cy - 2 + skip, C_IRIS, skip ? C_IRIS : C_SHINE);
+    static const char *const EYE[] = {
+        ".....#............",
+        ".#....##..........",
+        "..###########.....",
+        ".##############...",
+        "################..",
+        ".##..######ooo##..",
+        ".##..######ooo##..",
+        "..#..#######o###..",
+        "...#.###########..",
+        ".....###########..",
+        ".....##gggggggg#..",
+        "......#ggggggg##..",
+        "......##gggggg#...",
+        ".......##ggg##....",
+        "........#####.....",
+    };
+    static const char *const EYEW[] = {
+        ".....#............",
+        ".#....##..........",
+        "..###########.....",
+        ".##############...",
+        "################..",
+        ".##..######ooo##..",
+        ".##..######ooo##..",
+        "..#..#######o###..",
+        "...#.###########..",
+        ".....###########..",
+        ".....###########..",
+        ".....##gggggggg#..",
+        ".....#ggggggggg#..",
+        "......#ggggggg##..",
+        "......##gggggg#...",
+        ".......##ggg##....",
+        "........#####.....",
+    };
+    const char *const *rows = style == EYES_WIDE ? EYEW : EYE;
+    int n = style == EYES_WIDE ? 17 : 15;
+    int top = cy - (style == EYES_WIDE ? 9 : 8);
+    /* Lids close from the top: skip the upper rows as openness drops, and
+     * the lid's edge stays a dark line. */
+    int skip = iround((1 - openness) * (n - 2));
+    stamp_eye(rows + skip, n - skip, x0, top + skip, skip != 0, mirror);
+    if (skip > 0) {
+        for (int k = -5; k <= 5; k++) {
+            px(cx + k, top + skip, C_IRIS);
+        }
+    }
 }
 
 static void draw_blush(int x, int y, float strength)
 {
-    static const char *const CHEEK[] = { ".##.", "####", ".##." };
-    for (int j = 0; j < 3; j++) {
-        for (int i = 0; i < 4; i++) {
+    static const char *const CHEEK[] = { ".#####.", "#######", "#######", ".#####." };
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 7; i++) {
             if (CHEEK[j][i] != '#') {
                 continue;
             }
             float b = bayer(x + i, y + j);
-            if (b < strength) {
-                px(x - 2 + i, y + j, (j == 1 && b < strength * 0.5f) ? C_BLUSHD : C_BLUSH);
+            if (b < strength && get_px(x - 3 + i, y + j) == C_SKIN) {
+                px(x - 3 + i, y + j, C_BLUSH);
             }
         }
     }
@@ -709,46 +1031,54 @@ typedef enum {
     MOUTH_TALK,
     MOUTH_GRIN,
     MOUTH_FLAT,
+    MOUTH_TINY,
 } mouth_t;
 
+/* (x, y) is the centre of the mouth line. */
 static void draw_mouth(int x, int y, mouth_t m, float open)
 {
     switch (m) {
     case MOUTH_SMILE: {
-        static const char *const S[] = { "#..#", ".##." };
-        stamp(S, 2, x - 2, y, C_MOUTH, C_MOUTH);
+        static const char *const S[] = { "#...#", ".###." };
+        stamp(S, 2, x - 2, y - 1, C_MOUTH, C_MOUTH);
         break;
     }
     case MOUTH_O: {
-        static const char *const S[] = { ".##.", "#oo#", ".##." };
-        stamp(S, 3, x - 2, y - 1, C_MOUTH, C_TONGUE);
+        static const char *const S[] = { ".##.", "#oo#", "#oo#", ".##." };
+        stamp(S, 4, x - 2, y - 1, C_MOUTH, C_TONGUE);
         break;
     }
     case MOUTH_HMM: {
-        static const char *const S[] = { "..#", "##." };
-        stamp(S, 2, x - 1, y, C_MOUTH, C_MOUTH);
+        static const char *const S[] = { "...##", "###.." };
+        stamp(S, 2, x - 2, y - 1, C_MOUTH, C_MOUTH);
         break;
     }
     case MOUTH_TALK: {
-        int h = 1 + iround(clampf(open, 0, .45f) * 4.0f);
-        int w = h > 2 ? 5 : 4;
+        int h = 1 + iround(clampf(open, 0, .45f) * 7.0f);
+        int w = h > 3 ? 7 : 5;
         for (int j = 0; j < h; j++) {
             int inset = (j == 0 || j == h - 1) && h > 2 ? 1 : 0;
             for (int i = inset; i < w - inset; i++) {
                 bool tongue = h >= 3 && j == h - 2 && i > inset && i < w - inset - 1;
-                px(x - w / 2 + i, y + j, tongue ? C_TONGUE : C_MOUTH);
+                px(x - w / 2 + i, y - 1 + j, tongue ? C_TONGUE : C_MOUTH);
             }
         }
         break;
     }
     case MOUTH_GRIN: {
-        static const char *const S[] = { "#####", ".#o#.", "..#.." };
-        stamp(S, 3, x - 2, y, C_MOUTH, C_TONGUE);
+        static const char *const S[] = { "#######", ".##o##.", "..###.." };
+        stamp(S, 3, x - 3, y - 1, C_MOUTH, C_TONGUE);
         break;
     }
     case MOUTH_FLAT: {
-        static const char *const S[] = { "##" };
-        stamp(S, 1, x - 1, y + 1, C_MOUTH, C_MOUTH);
+        static const char *const S[] = { "#####" };
+        stamp(S, 1, x - 2, y, C_MOUTH, C_MOUTH);
+        break;
+    }
+    case MOUTH_TINY: {
+        /* Tema's usual mouth: a tiny flat line. */
+        static const char *const S[] = { "####" };
+        stamp(S, 1, x - 2, y, C_MOUTH, C_MOUTH);
         break;
     }
     }
@@ -760,7 +1090,7 @@ static void draw_sparkle(int x, int y, float twinkle, bool front)
     uint8_t core = front ? C_WHITE : C_SPK;
     if (twinkle > 0.8f) {
         px(x, y, core);
-        for (int k = 1; k <= 2; k++) {
+        for (int k = 1; k <= 3; k++) {
             uint8_t c = k == 1 ? (front ? C_SPK : arm) : arm;
             px(x + k, y, c);
             px(x - k, y, c);
@@ -786,9 +1116,9 @@ static void draw_sparkles(const muse_pose_t *p, float cx, float cy, bool front, 
         if ((s > 0) != front) {
             continue;
         }
-        float rr = 25.0f + 2.0f * sinf(i * 1.9f + p->t * 0.7f);
+        float rr = 52.0f + 4.0f * sinf(i * 1.9f + p->t * 0.7f);
         int x = iround(cx + cosf(a) * rr);
-        int y = iround(cy - 3 + s * rr * 0.42f);
+        int y = iround(cy - 6 + s * rr * 0.42f);
         float tw = 0.5f + 0.5f * sinf(p->t * 5.0f + i * 1.7f);
         draw_sparkle(x, y, tw, front);
     }
@@ -802,14 +1132,14 @@ static void draw_waves(float cx, float cy, float body_rx, float level, float t)
         n = 3;
     }
     for (int k = 0; k < n; k++) {
-        float r = body_rx + 5.0f + k * 3.0f;
-        int span = 2 + k;
+        float r = body_rx + 8.0f + k * 6.0f;
+        int span = 4 + k * 2;
         float flick = 0.5f + 0.5f * sinf(t * 12.0f - k * 1.4f);
         for (int side = -1; side <= 1; side += 2) {
-            for (int j = -span; j <= span; j++) {
+            for (int j = -span; j <= span; j += 2) {
                 float xo = r - (float)(j * j) / (2.0f * r) * 3.0f;
                 int x = iround(cx + side * xo);
-                int y = iround(cy - 2 + j);
+                int y = iround(cy - 4 + j);
                 if (k == 0 || bayer(x, y) < 0.35f + flick * 0.65f) {
                     px(x, y, k == 0 ? C_ACC : (k == 1 ? C_G1 : C_G2));
                 }
@@ -822,60 +1152,88 @@ static void draw_thought_dots(float x, float y, float t)
 {
     int active = (int)(fracf(t * 1.6f) * 3.0f);
     for (int i = 0; i < 3; i++) {
-        int bx = iround(x + i * 4);
-        int by = iround(y - i * 3) - (i == active ? 1 : 0);
+        int bx = iround(x + i * 8);
+        int by = iround(y - i * 6) - (i == active ? 2 : 0);
         uint8_t c = i == active ? C_G0 : C_ACC;
-        px(bx, by, c);
-        px(bx + 1, by, c);
-        px(bx, by + 1, c);
-        px(bx + 1, by + 1, i == active ? C_G1 : C_G2);
+        for (int dj = 0; dj < 3; dj++) {
+            for (int di = 0; di < 3; di++) {
+                px(bx + di, by + dj, (di == 2 && dj == 2) ? (i == active ? C_G1 : C_G2) : c);
+            }
+        }
     }
 }
 
 /* A loading spinner: eight dots round a centre, one bright with a short tail. */
 static void draw_spinner(float x, float y, float t)
 {
-    static const int8_t RING[8][2] = { { 0, -3 }, { 2, -2 }, { 3, 0 }, { 2, 2 }, { 0, 3 }, { -2, 2 }, { -3, 0 }, { -2, -2 } };
+    static const int8_t RING[8][2] = { { 0, -6 }, { 4, -4 }, { 6, 0 }, { 4, 4 }, { 0, 6 }, { -4, 4 }, { -6, 0 }, { -4, -4 } };
     int head = (int)(fracf(t * 1.25f) * 8.0f);
     int cx = iround(x), cy = iround(y);
     for (int i = 0; i < 8; i++) {
         int behind = (head - i + 8) % 8;
         uint8_t c = behind == 0 ? C_G0 : behind == 1 ? C_G1 : behind == 2 ? C_G2 : C_G3;
         px(cx + RING[i][0], cy + RING[i][1], c);
+        px(cx + RING[i][0] + 1, cy + RING[i][1], c);
+        px(cx + RING[i][0], cy + RING[i][1] + 1, c);
+        px(cx + RING[i][0] + 1, cy + RING[i][1] + 1, c);
     }
 }
 
-/* A little keyboard under the paws; the key under the tapping paw lights up. */
+/* A little keyboard under the hands; the key under the tapping hand lights up. */
 static void draw_keys(float cx, float y, float t)
 {
-    int x0 = iround(cx) - 7, y0 = iround(y);
-    for (int c = 0; c < 15; c++) {
+    int x0 = iround(cx) - 15, y0 = iround(y);
+    for (int c = 0; c < 30; c++) {
         px(x0 + c, y0, C_G1);
-        px(x0 + c, y0 + 1, C_G3);
+        px(x0 + c, y0 + 1, C_G1);
+        px(x0 + c, y0 + 2, C_G3);
+        px(x0 + c, y0 + 3, C_G3);
     }
-    int lit = sinf(t * 11.0f) > 0 ? 4 : 10;
-    lit += (int)(fracf(t * 0.9f) * 2.0f);
+    int lit = sinf(t * 11.0f) > 0 ? 8 : 20;
+    lit += (int)(fracf(t * 0.9f) * 4.0f);
     px(x0 + lit, y0, C_WHITE);
+    px(x0 + lit + 1, y0, C_WHITE);
 }
 
 static void draw_hearts(float cx, float top, float t, float amount)
 {
-    static const char *const HEART[] = { ".#.#.", "#o###", "#####", ".###.", "..#.." };
+    static const char *const HEART[] = { ".##...##.", "#oo######", "#########", "#########",
+                                         ".#######.", "..#####..", "...###...", "....#...." };
     for (int i = 0; i < 2; i++) {
         float ph = fracf(t * 0.9f + i * 0.5f);
         if (ph > amount) {
             continue;
         }
-        int hx = iround(cx + (i ? 13 : -18) + sinf(ph * TAU + i) * 2);
-        int hy = iround(top - ph * 10);
-        stamp(HEART, 5, hx, hy, C_HEART, C_WHITE);
+        int hx = iround(cx + (i ? 30 : -40) + sinf(ph * TAU + i) * 4);
+        int hy = iround(top + 10 - ph * 18);
+        stamp(HEART, 8, hx, hy, C_HEART, C_WHITE);
     }
 }
 
 static void draw_alert(int x, int y)
 {
-    static const char *const BANG[] = { ".##.", ".##.", ".##.", ".##.", "....", ".##." };
-    stamp(BANG, 6, x - 2, y, C_ACC, C_ACC);
+    static const char *const BANG[] = { ".####.", ".####.", ".####.", ".####.", ".####.",
+                                        ".####.", ".####.", "......", ".####.", ".####." };
+    stamp(BANG, 10, x - 3, y, C_ACC, C_ACC);
+}
+
+/* Feature package: two Z's rising in turn while she is sleepy. */
+static void draw_zzz(float cx, float top, float t)
+{
+    static const char *const Z_BIG[] = { "#####", "....#", "...#.", "..#..", ".#...", "#####" };
+    static const char *const Z_SMALL[] = { "###", "..#", ".#.", "#..", "###" };
+    float ph = fracf(t * 0.45f);
+    for (int i = 0; i < 2; i++) {
+        float u = ph + i * 0.5f;
+        if (u > 1.0f) u -= 1.0f;
+        int x = iround(cx + i * 10 + u * 3);
+        int y = iround(top - u * 13);
+        if (i == 0) {
+            stamp(Z_SMALL, 5, x, y, C_ACC, C_ACC);
+        } else {
+            stamp(Z_BIG, 6, x, y, C_ACC, C_ACC);
+        }
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -886,7 +1244,7 @@ static void draw_alert(int x, int y)
  * Screen pixel -> grid cell, with 0x80 set on a cell's last screen pixel. When
  * cells are 3+ pixels, that edge is drawn dimmer so the pixel grid shows.
  */
-#define MAP_MAX 512
+#define MAP_MAX 1024   /* the 128 grid: a 640 px host render exceeds the stock 512 cap */
 static uint8_t s_map[MAP_MAX];
 static int s_size;
 
@@ -930,9 +1288,123 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int 
     }
 }
 
+/* Face features in figure units (measured from the reference). */
+#define EYE_DX 11.6f      /* eye centres from the centre line */
+#define EYE_DY 53.0f
+#define BROW_DY 43.0f
+#define MOUTH_DX 0.4f       /* +1 px right per user tweak 2026-11-24 (was -0.6f) */
+#define MOUTH_DY 62.6f
+#define BLUSH_DX 16.8f
+#define BLUSH_DY 61.4f
+
+/* A straight run of pixels in stage space (draw_line_on is mask-gated;
+ * foreground props are not). */
+static void plot_line(float x0, float y0, float x1, float y1, uint8_t c)
+{
+    int n = (int)(fmaxf(fabsf(x1 - x0), fabsf(y1 - y0)) + 1);
+    for (int i = 0; i <= n; i++) {
+        float f = n ? (float)i / n : 0;
+        px(iround(x0 + (x1 - x0) * f - 0.5f), iround(y0 + (y1 - y0) * f - 0.5f), c);
+    }
+}
+
+/* Singing variant (feature package): a hand mic for MP3 playback,
+ * modelled on a classic vocal mic (SM58 style): a large spherical
+ * mesh grille with a light band around its equator, a short black
+ * neck and a long, slightly tapered black handle — no lettering.
+ * The head sits in front of her chin, centred on the face with its
+ * centre a little below the mouth, and lowers toward her chest as
+ * the singing value fades; the handle always runs from the head
+ * through the raised hand's tip, so the grip stays connected at
+ * every blend. Colours are borrowed from the existing palette
+ * (hair greys C_BH/C_BL/C_BM for the grille, near-black C_IRIS for
+ * the body) — no new roles. */
+static void draw_mic(const avatar_t *j, const limb_t *arm, float s, float bob)
+{
+    float hfx = 1.5f + (8.0f - 1.5f) * (1.0f - s);
+    float hfy = 67.6f + (76.5f - 67.6f) * (1.0f - s);
+    float hx, hy;
+    avatar_xf(j, hfx, hfy, &hx, &hy);
+    hy += bob;
+    /* The grip: the hand end of the arm ellipse. */
+    float tx = arm->x - sinf(arm->angle) * ARM_RY;
+    float ty = arm->y + cosf(arm->angle) * ARM_RY;
+    float dx = tx - hx, dy = ty - hy;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len < 1.0f) {
+        dx = 0.55f;
+        dy = 0.83f;
+    } else {
+        dx /= len;
+        dy /= len;
+    }
+    float pxn = -dy, pyn = dx;   /* handle perpendicular */
+
+    const float R = 5.4f;   /* grille ball radius */
+
+    /* Neck and handle: a stepped fill along the head -> hand axis.
+     * The neck is a short wider collar tucked under the ball; the
+     * handle runs from it through the hand and a little past it,
+     * tapering as it goes. Drawn first, so the ball covers the top
+     * of the neck. */
+    float total = len + 3.4f;   /* end cap past the hand */
+    for (float d = R * 0.35f; d < total; d += 0.5f) {
+        float hw;
+        if (d < R + 1.6f) {
+            hw = 2.5f;   /* neck collar */
+        } else {
+            float f = (d - (R + 1.6f)) / fmaxf(total - (R + 1.6f), 1.0f);
+            hw = 1.7f - 0.85f * f;   /* taper */
+        }
+        float cxp = hx + dx * d, cyp = hy + dy * d;
+        plot_line(cxp - pxn * hw, cyp - pyn * hw, cxp + pxn * hw, cyp + pyn * hw, C_IRIS);
+    }
+
+    /* Head: a big mesh ball — silver-grey dither, a light band around
+     * its equator standing slightly proud of the silhouette, shading
+     * toward the lower right, and a small shine. Outlined so it reads
+     * against both skin and hair. */
+    int x0 = (int)floorf(hx - R - 2), x1 = (int)ceilf(hx + R + 2);
+    int y0 = (int)floorf(hy - R - 1), y1 = (int)ceilf(hy + R + 1);
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            float ddx = x + 0.5f - hx, ddy = y + 0.5f - hy;
+            float d = sqrtf(ddx * ddx + ddy * ddy);
+            uint8_t c;
+            if (fabsf(ddy) <= 0.8f && d <= R + 0.9f) {
+                /* The equator band, slightly proud of the ball. */
+                c = d > R + 0.35f ? C_BH : C_WHITE;
+            } else if (d > R + 0.4f) {
+                continue;
+            } else if (d > R - 0.9f) {
+                c = C_OUT;
+            } else if (ddx < -1.6f && ddx > -3.6f && ddy < -2.2f && ddy > -4.2f) {
+                c = C_WHITE;   /* shine */
+            } else if (ddy > 0.8f && ddy <= 1.7f) {
+                c = C_BM;   /* groove under the band */
+            } else if (ddx * 0.6f + ddy * 0.8f > R * 0.42f) {
+                c = ((x + y) & 1) ? C_BM : C_BL;   /* shaded mesh */
+            } else {
+                c = ((x + y) & 1) ? C_BL : C_BH;   /* mesh */
+            }
+            px(x, y, c);
+        }
+    }
+}
+
+/* Observability: frames rendered so far, read by the console status
+ * (a frozen face shows a counter that stops advancing). */
+static unsigned s_frame_count;
+
+unsigned muse_pixel_frame_count(void)
+{
+    return s_frame_count;
+}
+
 void muse_pixel_render(const muse_pose_t *p)
 {
     static muse_speaking_t speech;
+    s_frame_count++;
     static bool s_luts;
     if (!s_luts) {
         init_luts();
@@ -942,9 +1414,35 @@ void muse_pixel_render(const muse_pose_t *p)
     s_eyes.last_t = p->t;
 
     muse_mode_t mode = p->mode;
-    /* Powering down: the avatar waves, then nods off as the glow fades. */
+    /* Powering down: she waves, then nods off as the glow fades. */
     float fade = mode == MUSE_MODE_OFF ? clampf(1.0f - p->mode_t / 1.3f, 0, 1) : 1.0f;
-    float happy = p->happy;
+    float happy = mode == MUSE_MODE_ERROR ? 0.0f : p->happy;
+    /* Feature package reactions (2026-11-25). The coefficients are 0 unless
+     * the UI feeds them, so every existing frame is bit-identical while
+     * they are inactive (verified against v3 on the host renderer). */
+    float dizzy = mode == MUSE_MODE_ERROR ? 0.0f : clampf(p->dizzy, 0, 1);
+    float tilt = clampf(p->tilt, -1, 1);
+    float sleepy = mode == MUSE_MODE_IDLE ? clampf(p->sleepy, 0, 1) : 0.0f;
+    float weak = mode == MUSE_MODE_IDLE ? clampf(p->weak, 0, 1) : 0.0f;
+    static float s_weak_s, s_sleepy_s;
+    float ease = clampf(dt * 1.5f, 0, 1);
+    s_weak_s += (weak - s_weak_s) * ease;
+    s_sleepy_s += (sleepy - s_sleepy_s) * ease;
+    weak = s_weak_s;
+    sleepy = s_sleepy_s;
+    /* Singing variant (feature package): raised by the MP3 worker while
+     * music plays. Voice replies never set it, and the smoothed value
+     * stays exactly 0 while it is unset, so every frame with
+     * singing == 0 is bit-identical to the plain SPEAKING path. */
+    float singing = mode == MUSE_MODE_SPEAKING ? clampf(p->singing, 0, 1) : 0.0f;
+    static float s_sing_s;
+    s_sing_s += (singing - s_sing_s) * clampf(dt * 4.0f, 0, 1);
+    if (singing == 0 && s_sing_s < 0.002f) s_sing_s = 0;
+    singing = s_sing_s;
+    /* Smoothed level for the singing free-hand gesture; it is read
+     * only while singing, so it never affects a singing == 0 frame. */
+    static float s_sing_lvl;
+    s_sing_lvl += (clampf(p->level, 0, 1) - s_sing_lvl) * clampf(dt * 5.0f, 0, 1);
     float level = p->level;
     float t = p->t;
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
@@ -959,106 +1457,187 @@ void muse_pixel_render(const muse_pose_t *p)
     float bob, breathe_rate = 2.0f, lean = 0, hop = 0;
     switch (mode) {
     case MUSE_MODE_LISTENING:
-        bob = sinf(t * 3.0f) * 0.6f;
+        bob = (sinf(t * 3.0f) - 1.0f) * 0.3f;
         break;
     case MUSE_MODE_THINKING:
         if (working) {
-            bob = sinf(t * 4.2f) * 0.5f;
+            bob = (sinf(t * 4.2f) - 1.0f) * 0.25f;
         } else {
-            bob = sinf(t * 2.4f) * 0.8f;
+            bob = (sinf(t * 2.4f) - 1.0f) * 0.4f;
             lean = sinf(t * 1.3f) * 1.2f;
         }
         break;
     case MUSE_MODE_SPEAKING:
-        bob = sinf(t * 2.5f) * 0.25f - speech.energy * 0.65f;
+        bob = (sinf(t * 2.5f) - 1.0f) * 0.15f - speech.energy * 0.3f;
         lean = (speech.lift[1] - speech.lift[0]) * .65f;
+        if (singing > 0) {
+            /* Music groove instead of speech gestures: a slow sway and
+             * a dip that follows the level. */
+            lean = lean * (1.0f - singing) + sinf(t * 2.2f) * 0.5f * singing;
+            bob -= level * 0.35f * singing;
+        }
         break;
     case MUSE_MODE_ERROR:
         bob = 1.0f;
         lean = sinf(t * 18.0f) * (p->mode_t < 0.6f ? 1.0f : 0.0f);
         break;
     default:
-        bob = sinf(t * 1.8f) * 1.0f;
+        bob = (sinf(t * 1.8f) - 1.0f) * 0.5f;   /* rises from the traced pose */
         break;
     }
     if (happy > 0) {
         hop = fabsf(sinf(t * 9.0f)) * 3.0f * happy;
     }
+    if (dizzy > 0) {
+        lean += sinf(t * 6.0f) * 2.2f * dizzy;   /* wobble while shaken */
+    }
+    if (tilt != 0) {
+        lean += tilt * 2.0f;                     /* lean with the device */
+    }
+    if (sleepy > 0) {
+        bob += sleepy * (sinf(t * 0.9f) * 0.9f + 0.5f);   /* slow nod + droop */
+    }
+    if (weak > 0) {
+        bob *= 1.0f - 0.5f * weak;               /* shallower breathing */
+    }
 
-    /* Boot: the avatar pops up from a squash, then opens their eyes. */
+    /* Boot: she pops up from a squash, then opens her eyes. */
     float boot = mode == MUSE_MODE_BOOT ? clampf(p->mode_t / 1.4f, 0, 1) : 1.0f;
     float pop = mode == MUSE_MODE_BOOT ? clampf(p->mode_t / 0.6f, 0, 1) : 1.0f;
     float squash = 1.0f - (1.0f - pop) * 0.35f + sinf(pop * 3.1416f) * 0.06f;
 
     float breathe = sinf(t * breathe_rate + 1.0f) * 0.03f;
+    lean *= 2.0f;
+    bob *= 2.0f;
+    hop *= 2.0f;
+    if (mode == MUSE_MODE_SPEAKING) {
+        bob += speech.nod * 1.6f;
+    }
+
     avatar_t j;
-    j.a = 16.0f * (1 + breathe) * (2.0f - squash) + level * 0.8f;
-    j.b = 23.0f * (1 - breathe) * squash;
-    j.cx = 32.0f + lean;
-    j.cy = 56.5f - j.b + bob * 0.5f - hop;   /* feet stay near the ground */
-    j.fa = j.a * 0.66f;
-    j.fb = 7.4f * squash;
-    j.fx = j.cx + lean * 0.3f;
-    j.fy = j.cy - j.b * 0.30f + bob * 0.3f;
-    if (mode == MUSE_MODE_SPEAKING) j.fy += speech.nod * .8f;
+    j.cx = 64.0f + tilt * 3.0f;
+    j.foot = 112.0f;
+    j.sx = (1 + breathe) * (2.0f - squash) + level * 0.04f;
+    j.sy = (1 - breathe) * squash;
+    j.lean = lean;
+    j.bob = bob;
+    j.hop = hop;
+    j.top = j.foot - FIG_H * j.sy + bob - hop;
+    j.cy = j.top + 40.0f * j.sy;
+    j.a = FIG_HAIR_A * j.sx;
+
+    float face_x, face_y;   /* the face's anchor, for rings and waves */
+    avatar_xf(&j, 0, 52.0f, &face_x, &face_y);
 
     /* ---- background layers ---- */
-    float aura_r = 29.0f + level * 4.0f + sinf(t * 1.5f) * 1.0f;
+    float aura_r = 56.0f + level * 8.0f + sinf(t * 1.5f) * 2.0f;
     float aura_s = (0.75f * boot + level * 0.4f) * fade;
-    draw_aura(j.cx, j.cy - 3, aura_r, aura_s);
+    draw_aura(j.cx + lean * 0.5f, j.cy + 6, aura_r, aura_s);
     if (mode == MUSE_MODE_LISTENING) {
-        draw_rings(j.cx, j.fy + 2, t, level, 0.9f);
+        draw_rings(face_x, face_y, t, level, 0.9f);
     } else if (mode == MUSE_MODE_SPEAKING) {
-        draw_rings(j.cx, j.fy + 2, t, level, 0.6f);
+        draw_rings(face_x, face_y, t, level, 0.6f);
     }
-    draw_shadow(j.cx, 58.5f, 13.0f - hop * 0.8f);
+    draw_shadow(j.cx, 115.0f, 20.0f - hop * 0.8f);
 
     float spk_speed = working ? 1.8f : mode == MUSE_MODE_THINKING ? 2.8f : mode == MUSE_MODE_LISTENING ? 1.2f
                     : mode == MUSE_MODE_SPEAKING ? 1.5f : 0.6f;
     int spk_count = mode == MUSE_MODE_BOOT ? (int)(boot * 6) : working ? 3 : (int)(6 * fade);
     draw_sparkles(p, j.cx, j.cy, false, spk_speed, spk_count);
 
-    /* ---- limbs ---- */
-    float base = j.cy + j.b;
-    limb_t feet[2];
-    float step = 0;   /* planted feet keep the hands and face easy to follow */
-    feet[0] = (limb_t){ j.cx - 7.0f, base - 0.5f + (happy > 0 ? hop * 0.3f : step), -0.15f };
-    feet[1] = (limb_t){ j.cx + 7.0f, base - 0.5f + (happy > 0 ? hop * 0.3f : -step), 0.15f };
-
+    /* ---- arms: jacket sleeves ---- */
     limb_t arms[2];
-    float adx = j.a + 0.3f;
-    float ay = j.cy + 4.0f;
+    float ay = j.foot - 20.0f - hop;   /* resting sleeve centre: hands at the hip, like the plush */
+    float sadx = 12.2f;                /* resting sleeves line up with the stub's edge */
     switch (mode) {
     case MUSE_MODE_LISTENING:
         /* Hands raised beside the face, like cupping an ear. */
-        arms[0] = (limb_t){ j.cx - adx + 1.0f, j.fy + 5.0f, 0.55f };
-        arms[1] = (limb_t){ j.cx + adx - 1.0f, j.fy + 5.0f, -0.55f };
+        arms[0] = (limb_t){ face_x - j.a + 3.0f, face_y + 8.0f, -2.6f };
+        arms[1] = (limb_t){ face_x + j.a - 3.0f, face_y + 8.0f, 2.6f };
         break;
     case MUSE_MODE_THINKING:
         if (working) {
-            /* Both paws in front, tapping away in turn. */
-            float tap_l = fmaxf(0, sinf(t * 11.0f)) * 1.6f;
-            float tap_r = fmaxf(0, -sinf(t * 11.0f)) * 1.6f;
-            arms[0] = (limb_t){ j.cx - 6.0f, ay + 2.0f - tap_l, 1.15f };
-            arms[1] = (limb_t){ j.cx + 6.0f, ay + 2.0f - tap_r, -1.15f };
+            /* Both hands in front, tapping away in turn. */
+            float tap_l = fmaxf(0, sinf(t * 11.0f)) * 3.2f;
+            float tap_r = fmaxf(0, -sinf(t * 11.0f)) * 3.2f;
+            arms[0] = (limb_t){ j.cx - 10.0f, ay + 2.0f - tap_l, -1.15f };
+            arms[1] = (limb_t){ j.cx + 10.0f, ay + 2.0f - tap_r, 1.15f };
         } else {
-            /* One paw up to the chin. */
-            arms[0] = (limb_t){ j.cx - adx, ay, -0.35f };
-            arms[1] = (limb_t){ j.cx + 7.5f, j.fy + j.fb + 3.5f, -1.1f };
+            /* One hand up to the chin. */
+            arms[0] = (limb_t){ j.cx - sadx, ay, -0.06f };
+            arms[1] = (limb_t){ face_x + 13.0f, face_y + 21.0f, 1.9f };
         }
         break;
     case MUSE_MODE_OFF: {
         float w = sinf(t * 12.0f) * 0.35f * fade;
-        arms[0] = (limb_t){ j.cx - adx, ay, -0.3f };
-        arms[1] = (limb_t){ j.cx + adx + 1.0f, j.cy - 4.0f, -2.3f - w };
+        arms[0] = (limb_t){ j.cx - sadx, ay, -0.06f };
+        arms[1] = (limb_t){ j.cx + j.a + 3.0f, face_y + 2.0f, -2.3f - w };
         break;
     }
     case MUSE_MODE_SPEAKING: {
         for (int i = 0; i < 2; i++) {
             float side = i ? 1 : -1;
-            arms[i] = (limb_t){j.cx + side * (adx + speech.extend[i] * 3.2f - speech.inward[i] * 8.5f),
-                ay - speech.lift[i] * 10.0f - speech.extend[i] * 2.0f,
-                side * (.30f + speech.lift[i] * 1.05f) + speech.wrist[i]};
+            arms[i] = (limb_t){ j.cx + side * (sadx + 3.0f + speech.extend[i] * 8.0f - speech.inward[i] * 13.0f),
+                                ay - speech.lift[i] * 10.0f - speech.extend[i] * 4.0f,
+                                -side * (.10f + speech.lift[i] * 1.2f) + side * speech.inward[i] * 1.8f +
+                                    speech.wrist[i] * .4f };
+            /* Cap the gesture at chin height: the top of the hand end (the
+             * cuff and skin tip, the part of the arm ellipse with v >= 0.28)
+             * must stay at or below the chin (stage y 85), so a raised hand
+             * sweeps at chin level instead of crossing the eyes. The cap
+             * only pushes the arm down; angle and sideways travel are kept,
+             * and the gentler lift (10, was 20) and swing (1.2, was 2.0)
+             * mean it only bites at the peaks of a gesture. */
+            float sn = sinf(arms[i].angle), cs = cosf(arms[i].angle);
+            float n = sqrtf((ARM_RX * sn) * (ARM_RX * sn) + (ARM_RY * cs) * (ARM_RY * cs));
+            float vstar = n > 0 ? -(ARM_RY * cs) / n : 1.0f;
+            float top = vstar >= 0.28f
+                            ? -n
+                            : fminf(-0.96f * fabsf(ARM_RX * sn) + 0.28f * ARM_RY * cs, ARM_RY * cs);
+            if (arms[i].y + top < 85.0f) {
+                arms[i].y = 85.0f - top;
+            }
+        }
+        if (singing > 0) {
+            /* Singing poses, blended by the smoothed singing value so
+             * both hands rise and settle instead of snapping.
+             * The mic hand (screen-right) is pinned at its resting
+             * shoulder anchor — the shoulder end of arms[1]'s resting
+             * pose, the mirror of the free hand's anchor below — and
+             * rotates from there toward the grip (the hand tip of the
+             * earlier pose: centre figure (8.0, 83.1), angle 2.62).
+             * The rigid arm is longer than the anchor-to-grip
+             * distance, so the tip lands a little past the grip along
+             * the same ray; draw_mic draws the handle head -> tip, so
+             * the hand still grips it. The bob rides on the grip
+             * target, keeping the shoulder exactly pinned while hand
+             * and mic head bob as before.
+             * The free hand swings from its shoulder: its target is
+             * the resting arm rotated about the resting shoulder end
+             * by an angle that follows the smoothed level, so the
+             * shoulder end stays pinned while the hand travels. */
+            float mbob = sinf(t * 1.8f) * 0.45f * singing;
+            float s1x = (j.cx + sadx) + sinf(0.06f) * ARM_RY;
+            float s1y = ay - cosf(0.06f) * ARM_RY;
+            float mgx, mgy;
+            avatar_xf(&j, 8.0f, 83.1f, &mgx, &mgy);
+            float gpx = mgx - sinf(2.62f) * ARM_RY;
+            float gpy = mgy + cosf(2.62f) * ARM_RY + mbob;
+            float gdx = gpx - s1x, gdy = gpy - s1y;
+            float glen = sqrtf(gdx * gdx + gdy * gdy);
+            float ux = gdx / glen, uy = gdy / glen;
+            float mang = atan2f(-ux, uy);
+            arms[1].x += (s1x + ux * ARM_RY - arms[1].x) * singing;
+            arms[1].y += (s1y + uy * ARM_RY - arms[1].y) * singing;
+            arms[1].angle += (mang - arms[1].angle) * singing;
+            float shx = (j.cx - sadx) + sinf(-0.06f) * ARM_RY;
+            float shy = ay - cosf(-0.06f) * ARM_RY;
+            float gl = s_sing_lvl;
+            float sway = sinf(t * 1.8f + 0.6f);
+            float th = -0.02f + 0.70f * gl + sway * (0.10f + 0.16f * gl);
+            arms[0].x += ((shx - sinf(th) * ARM_RY) - arms[0].x) * singing * 0.85f;
+            arms[0].y += ((shy + cosf(th) * ARM_RY) - arms[0].y) * singing * 0.85f;
+            arms[0].angle += (th - arms[0].angle) * singing * 0.85f;
         }
         break;
     }
@@ -1067,11 +1646,12 @@ void muse_pixel_render(const muse_pose_t *p)
         if (happy > 0) {
             /* Arms up and wiggling. */
             float wig = sinf(t * 14.0f) * 0.25f;
-            arms[0] = (limb_t){ j.cx - adx - 1.0f, j.cy - 4.0f, 2.4f + wig };
-            arms[1] = (limb_t){ j.cx + adx + 1.0f, j.cy - 4.0f, -2.4f - wig };
+            arms[0] = (limb_t){ j.cx - j.a - 1.0f, face_y + 2.0f, 2.4f + wig };
+            arms[1] = (limb_t){ j.cx + j.a + 1.0f, face_y + 2.0f, -2.4f - wig };
         } else {
-            arms[0] = (limb_t){ j.cx - adx, ay, -0.3f + sway };
-            arms[1] = (limb_t){ j.cx + adx, ay, 0.3f - sway };
+            /* Sleeves rest at the stub's sides. */
+            arms[0] = (limb_t){ j.cx - sadx, ay, -0.06f + sway };
+            arms[1] = (limb_t){ j.cx + sadx, ay, 0.06f - sway };
         }
         break;
     }
@@ -1099,14 +1679,12 @@ void muse_pixel_render(const muse_pose_t *p)
     memcpy(previous_arms, arms, sizeof(arms));
     previous_mode = mode;
     previous_t = p->t;
-    draw_avatar(&j, arms, feet);
+    draw_avatar(&j, arms);
 
     /* ---- face ---- */
-    float eye_y = j.fy - 0.5f;
-    float eye_dx = j.fa * 0.48f;
     eye_style_t style = EYES_NORMAL;
     float open = 1.0f - blink;
-    mouth_t mouth = MOUTH_SMILE;
+    mouth_t mouth = MOUTH_TINY;
     float mouth_open = 0;
 
     switch (mode) {
@@ -1119,22 +1697,24 @@ void muse_pixel_render(const muse_pose_t *p)
         break;
     case MUSE_MODE_THINKING:
         open *= working ? 1.0f : 0.85f;
-        mouth = working ? MOUTH_SMILE : MOUTH_HMM;
+        mouth = working ? MOUTH_TINY : MOUTH_HMM;
         break;
     case MUSE_MODE_SPEAKING:
         mouth = MOUTH_TALK;
         /* Real audio drives articulation; caption-only replies have a visual
-         * speaking rhythm so their mouth no longer stays fixed shut. This
-         * avatar keeps the mouth small: muse_speaking.h's 0..1 range is
-         * shared with custom avatars, so the scaling stays here. */
-        mouth_open = clampf(speech.mouth * (speech.heard_voice ? 2.0f / 3.0f : .5f), 0, .45f);
+         * speaking rhythm so their mouth no longer stays fixed shut. Her
+         * mouth stays small: muse_speaking.h's 0..1 range is shared with
+         * other avatars, so the scaling stays here. */
+        mouth_open = clampf(speech.mouth * (speech.heard_voice ? 2.0f / 3.0f : .5f), 0, .45f + .13f * singing);
         if (speech.heard_voice && speech.quiet > .52f) {
             /* A small closed-eye smile softens a genuine pause in speech. */
             style = EYES_HAPPY;
-            mouth = MOUTH_GRIN;
+            mouth = MOUTH_SMILE;
             mouth_open = 0;
         } else if (mouth_open > .16f &&
-            (!speech.heard_voice || level < speech.energy * .8f)) mouth = MOUTH_O;
+                   (!speech.heard_voice || level < speech.energy * .8f)) {
+            mouth = MOUTH_O;
+        }
         if (speech.eye_wide > .4f) style = EYES_WIDE;
         break;
     case MUSE_MODE_ERROR:
@@ -1148,58 +1728,91 @@ void muse_pixel_render(const muse_pose_t *p)
     default:
         break;
     }
-    if (happy > 0.2f && mode != MUSE_MODE_ERROR) {
+    if (happy > 0.2f) {
         style = EYES_HAPPY;
         mouth = MOUTH_GRIN;
     }
-
-    float gaze_x = s_eyes.gx;
-    if (mode == MUSE_MODE_SPEAKING) gaze_x = clampf(gaze_x + speech.gaze, -1, 1);
-    draw_eye(j.fx - eye_dx, eye_y, open, style, gaze_x, s_eyes.gy);
-    draw_eye(j.fx + eye_dx, eye_y, open, style, gaze_x, s_eyes.gy);
-
-    /* Tiny brows for the expressive states. */
-    int bl = iround(j.fx - eye_dx), br = iround(j.fx + eye_dx), by = iround(eye_y) - 4;
-    if (working) {
-        /* Busy, not puzzled: brows up a touch. */
-        px(bl - 1, by - 1, C_BROW); px(bl, by - 1, C_BROW);
-        px(br - 1, by - 1, C_BROW); px(br, by - 1, C_BROW);
-    } else if (mode == MUSE_MODE_THINKING) {
-        px(bl - 1, by + 1, C_BROW); px(bl, by + 1, C_BROW);
-        px(br - 1, by, C_BROW); px(br, by - 1, C_BROW);
-    } else if (mode == MUSE_MODE_LISTENING) {
-        px(bl - 1, by - 1, C_BROW); px(bl, by - 1, C_BROW);
-        px(br - 1, by - 1, C_BROW); px(br, by - 1, C_BROW);
-    } else if (mode == MUSE_MODE_SPEAKING) {
-        int raise = iround(speech.brow * 2);
-        px(bl - 1, by - raise, C_BROW); px(bl, by - raise, C_BROW);
-        px(br - 1, by - raise, C_BROW); px(br, by - raise, C_BROW);
+    if (sleepy > 0) {
+        open *= 1.0f - 0.85f * sleepy;           /* heavy eyelids */
+    }
+    if (weak > 0) {
+        open *= 1.0f - 0.45f * weak;
+        if (weak > 0.4f && happy <= 0.2f) mouth = MOUTH_FLAT;
+    }
+    if (dizzy > 0.5f) {
+        style = EYES_X;                          /* >< eyes while shaken */
     }
 
-    float blush = 0.55f + happy * 0.45f + (mode == MUSE_MODE_SPEAKING ? 0.15f : 0.0f);
-    draw_blush(iround(j.fx - j.fa * 0.72f), iround(eye_y + 2), blush);
-    draw_blush(iround(j.fx + j.fa * 0.72f), iround(eye_y + 2), blush);
+    float gaze_x = s_eyes.gx;
+    float gaze_y = s_eyes.gy;
+    if (mode == MUSE_MODE_SPEAKING) gaze_x = clampf(gaze_x + speech.gaze, -1, 1);
+    if (dizzy > 0) {                             /* gaze swirls while dizzy */
+        gaze_x = clampf(gaze_x + sinf(t * 5.0f) * dizzy, -1, 1);
+        gaze_y = clampf(gaze_y + cosf(t * 5.0f) * 0.7f * dizzy, -1, 1);
+    }
+    float elx, ely, erx, ery;
+    avatar_xf(&j, -EYE_DX, EYE_DY, &elx, &ely);
+    avatar_xf(&j, EYE_DX, EYE_DY, &erx, &ery);
+    draw_eye(elx, ely, open, style, gaze_x, gaze_y, -1);
+    draw_eye(erx, ery, open, style, gaze_x, gaze_y, 1);
 
-    draw_mouth(iround(j.fx), iround(eye_y + 3), mouth, mouth_open);
+    /* Thin brows, rising a touch toward the outer ends. */
+    float blx, bly, brx, bry;
+    avatar_xf(&j, -EYE_DX - 1.0f, BROW_DY, &blx, &bly);
+    avatar_xf(&j, EYE_DX + 1.0f, BROW_DY, &brx, &bry);
+    int ldy = 0, rdy = 0, raise = 0;
+    if (working || mode == MUSE_MODE_LISTENING) {
+        raise = -2;   /* brows up a touch */
+    } else if (mode == MUSE_MODE_THINKING) {
+        ldy = 1;
+        rdy = -2;
+    } else if (mode == MUSE_MODE_SPEAKING) {
+        raise = -iround(speech.brow * 3);
+    } else if (mode == MUSE_MODE_ERROR) {
+        ldy = 1;
+        rdy = 1;
+    }
+    for (int k = -5; k <= 5; k++) {
+        /* Thin and long, a touch lower toward the nose (her sharp look). */
+        int lo = k >= 3 ? 1 : 0, ro = k <= -3 ? 1 : 0;
+        px(iround(blx) + k, iround(bly) + raise + ldy + lo, C_BROW);
+        px(iround(brx) + k, iround(bry) + raise + rdy + ro, C_BROW);
+    }
+
+    float blush = 0.45f + happy * 0.45f + (mode == MUSE_MODE_SPEAKING ? 0.15f : 0.0f);
+    float bx, by;
+    avatar_xf(&j, -BLUSH_DX, BLUSH_DY, &bx, &by);
+    draw_blush(iround(bx), iround(by) - 2, blush);
+    avatar_xf(&j, BLUSH_DX, BLUSH_DY, &bx, &by);
+    draw_blush(iround(bx), iround(by) - 2, blush);
+
+    float mx, my;
+    avatar_xf(&j, MOUTH_DX, MOUTH_DY, &mx, &my);
+    draw_mouth(iround(mx), iround(my), mouth, mouth_open);
 
     /* ---- foreground ---- */
     draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
 
-    float top = j.cy - j.b;
+    float top = j.top;
     if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
-        draw_waves(j.cx, j.fy + 2, j.a, level, t);
+        draw_waves(face_x, face_y + 4, j.a, level, t);
     }
     if (working) {
-        draw_keys(j.cx, ay + 4.5f, t);
-        draw_spinner(j.cx + 16, top + 3, t);
+        draw_keys(j.cx, ay + 6.0f, t);
+        draw_spinner(j.cx + 36, top + 8, t);
     } else if (mode == MUSE_MODE_THINKING) {
-        draw_thought_dots(j.cx + 14, top + 2, t);
+        draw_thought_dots(j.cx + 30, top + 6, t);
     }
     if (happy > 0) {
-        draw_hearts(j.cx, top + 1, t, happy);
+        draw_hearts(j.cx, top, t, happy);
+    }
+    if (sleepy > 0.3f) {
+        draw_zzz(j.cx + 34, top + 6, t);
     }
     if (mode == MUSE_MODE_ERROR) {
-        draw_alert(iround(j.cx + 18), iround(top - 1));
+        draw_alert(iround(j.cx + 40), iround(top + 2));
     }
-
+    if (singing > 0.02f) {
+        draw_mic(&j, &arms[1], singing, sinf(t * 1.8f) * 0.45f * singing);
+    }
 }

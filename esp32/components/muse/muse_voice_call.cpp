@@ -71,6 +71,8 @@
 
 #include "muse_chat_priv.h"
 #include "muse_voice_call.h"
+
+#include "muse_bigpool.h"   /* PORT3: shared arena for the call buffer set */
 #include "muse_voice_call_core.h"
 #include "muse_voice_call_priv.h"
 
@@ -140,6 +142,10 @@ struct call_ev_t {
 static bool s_inited;
 static QueueHandle_t s_events;
 static StreamBufferHandle_t s_in, s_out;
+/* PORT3: static stream-buffer control + arena storage (CreateWithCaps
+ * would take the storage from the fragmented general heap). */
+static StaticStreamBuffer_t s_in_ctl, s_out_ctl;
+static uint8_t *s_in_storage, *s_out_storage;
 static std::atomic<uint32_t> s_gen{0};             /* the voice task's current call (its start's number) */
 static start_rec_t s_starts[START_RING];           /* by generation */
 static std::atomic<uint32_t> s_end_gen{0};         /* the call the voice task last hung up */
@@ -242,6 +248,20 @@ static void *big_alloc(size_t n)
 {
     return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
 }
+
+/* PORT3: a call's large working buffers are borrowed from the shared
+ * arena for the length of the call (heap fallback when the arena cannot
+ * serve) and released by call_bufs_free() the moment the call is over. */
+static void *call_alloc(size_t n)
+{
+    void *p = muse_bigpool_alloc(n);
+    return p ? p : big_alloc(n);
+}
+
+/* PORT2: the call's large PSRAM buffers are allocated lazily, when a call
+ * starts, and released when it ends (see call_bufs_alloc below). */
+static bool call_bufs_alloc(void);
+static void call_bufs_free(void);
 
 /* ---- To the voice task ---- */
 
@@ -691,6 +711,9 @@ static uint32_t in_limit(void)
 
 static size_t in_receive(void *buf, size_t cap)
 {
+    if (!s_in) {
+        return 0;   /* PORT2: no call buffers right now: nothing to take */
+    }
     int32_t room = (int32_t)(in_limit() - s_in_read);
     if (room <= 0) {
         return 0;
@@ -1260,6 +1283,10 @@ static bool begin_call(uint32_t gen)
     s_call_gen = gen;
     s_stop_drain_until = 0;
     s_stop_ended = false;
+    if (!call_bufs_alloc()) {
+        emit(MUSE_VOICE_CALL_EV_ENDED, "CALL FAILED");
+        return true;
+    }
     if (!muse_session_call_connect()) {
         emit(MUSE_VOICE_CALL_EV_ENDED, muse_hatch_configured() ? "CAN'T REACH MUSE" : "MUSE NOT SET UP");
         return true;
@@ -1311,6 +1338,72 @@ static bool begin_call(uint32_t gen)
 
 /* ---- Session side ---- */
 
+/* PORT2: stock, muse_voice_call_init() allocated the call's large PSRAM
+ * staging once and held it for the life of the session: the two 5 s reply
+ * rings (160 KB each), the 6 s mic stream buffer (192 KB), the 4 s reply
+ * stream buffer (128 KB) and the line/caption/decode buffers (32 KB x3 +
+ * PCM) - about 750 KB in all. On this board that dropped idle free PSRAM to
+ * ~307 KB, the voice-note recorder's press-time allocation no longer fit,
+ * and every press failed with "no memory to keep a note" (no note, and no
+ * call either: the press path goes through the recorder first). The buffers
+ * now live only while a call does: allocated by muse_voice_call_start() /
+ * _ptt() (begin_call() re-checks as the session-side backstop) and released
+ * by muse_voice_call_poll() once the call is over on both sides. The small
+ * state - the turn table, the event queue and the reply gate, which a press
+ * reads before the first call begins - stays allocated in
+ * muse_voice_call_init(). The voice-call code itself is unchanged. */
+static bool s_bufs;
+
+static void call_bufs_free(void)
+{
+    if (s_in) { vStreamBufferDelete(s_in); s_in = nullptr; }
+    if (s_out) { vStreamBufferDelete(s_out); s_out = nullptr; }
+    muse_bigpool_release(s_in_storage); s_in_storage = nullptr;
+    muse_bigpool_release(s_out_storage); s_out_storage = nullptr;
+    muse_bigpool_release(s_line_buf); s_line_buf = nullptr;
+    muse_bigpool_release(s_caption_text); s_caption_text = nullptr;
+    muse_bigpool_release(s_caption_cues); s_caption_cues = nullptr;
+    muse_bigpool_release(s_dec); s_dec = nullptr;
+    muse_bigpool_release(s_pcm); s_pcm = nullptr;
+    muse_bigpool_release(s_defer.buf); s_defer.buf = nullptr;
+    muse_bigpool_release(s_wait.buf); s_wait.buf = nullptr;
+    ring_clear(&s_defer);
+    ring_clear(&s_wait);
+    if (s_bufs) {
+        ESP_LOGI(TAG, "call buffers released (free %u, arena free %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                 (unsigned)muse_bigpool_free_total());
+    }
+    s_bufs = false;
+}
+
+static bool call_bufs_alloc(void)
+{
+    if (!s_in) {
+        if (!s_in_storage) s_in_storage = static_cast<uint8_t *>(call_alloc(CALL_IN_BYTES + 1));
+        if (s_in_storage) s_in = xStreamBufferCreateStatic(CALL_IN_BYTES + 1, 1, s_in_storage, &s_in_ctl);
+    }
+    if (!s_out) {
+        if (!s_out_storage) s_out_storage = static_cast<uint8_t *>(call_alloc(CALL_OUT_BYTES + 1));
+        if (s_out_storage) s_out = xStreamBufferCreateStatic(CALL_OUT_BYTES + 1, 1, s_out_storage, &s_out_ctl);
+    }
+    if (!s_line_buf) s_line_buf = static_cast<char *>(call_alloc(MUSE_VC_LINE_MAX));
+    if (!s_caption_text) s_caption_text = static_cast<char *>(call_alloc(MUSE_VC_LINE_MAX));
+    if (!s_caption_cues) s_caption_cues = static_cast<uint32_t *>(call_alloc(CUE_COUNT * sizeof(*s_caption_cues)));
+    if (!s_dec) s_dec = static_cast<uint8_t *>(call_alloc(MUSE_VC_LINE_MAX));
+    if (!s_pcm) s_pcm = static_cast<int16_t *>(call_alloc(OUT_SAMPLES * sizeof(int16_t)));
+    if (!s_defer.buf) s_defer.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
+    if (!s_wait.buf) s_wait.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
+    s_bufs = s_in && s_out && s_line_buf && s_caption_text && s_caption_cues && s_dec && s_pcm && s_defer.buf && s_wait.buf;
+    if (!s_bufs) {
+        ESP_LOGE(TAG, "no memory for call buffers (free %u, largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        call_bufs_free();
+    }
+    return s_bufs;
+}
+
 bool muse_voice_call_init(void)
 {
     if (s_inited) {
@@ -1331,21 +1424,14 @@ bool muse_voice_call_init(void)
     }
     muse_vc_call_init(&s_call, &limits, s_turns);
     s_events = xQueueCreateWithCaps(16, sizeof(call_ev_t), MALLOC_CAP_SPIRAM);
-    s_in = xStreamBufferCreateWithCaps(CALL_IN_BYTES, 1, MALLOC_CAP_SPIRAM);
-    s_out = xStreamBufferCreateWithCaps(CALL_OUT_BYTES, 1, MALLOC_CAP_SPIRAM);
-    s_line_buf = static_cast<char *>(big_alloc(MUSE_VC_LINE_MAX));
-    s_caption_text = static_cast<char *>(big_alloc(MUSE_VC_LINE_MAX));
-    s_caption_cues = static_cast<uint32_t *>(big_alloc(CUE_COUNT * sizeof(*s_caption_cues)));
-    s_dec = static_cast<uint8_t *>(big_alloc(MUSE_VC_LINE_MAX));
-    s_pcm = static_cast<int16_t *>(big_alloc(OUT_SAMPLES * sizeof(int16_t)));
     s_gate = static_cast<muse_vc_reply_gate_t *>(big_alloc(sizeof(muse_vc_reply_gate_t)));
-    s_defer.buf = static_cast<int16_t *>(big_alloc(DEFER_SAMPLES * sizeof(int16_t)));
-    s_wait.buf = static_cast<int16_t *>(big_alloc(DEFER_SAMPLES * sizeof(int16_t)));
-    if (!s_events || !s_in || !s_out || !s_line_buf || !s_caption_text || !s_caption_cues || !s_dec || !s_pcm || !s_gate || !s_defer.buf || !s_wait.buf) {
+    if (!s_events || !s_gate) {
         ESP_LOGE(TAG, "no memory for calls");
         return false;   /* muse_voice_call_ready() stays false */
     }
     muse_vc_reply_gate_init(s_gate);   /* a press reads it before the first call begins */
+    /* PORT2: the large buffers are NOT allocated here; they belong to a
+     * call, not to the session (call_bufs_alloc). */
     s_inited = true;
     return true;
 }
@@ -1448,6 +1534,11 @@ bool muse_voice_call_poll(void)
     pump_caption(now_us());
     bool ok = pump_mic(now_us());
     publish();
+    if (s_bufs && s_call.state == MUSE_VC_IDLE && !s_pending_gen && !s_stop_ended && !s_cleanup_id &&
+        !s_media_id && !s_end_id && !v_call && s_gen.load() == s_taken_gen && !s_defer.len && !s_wait.len &&
+        (!s_out || !xStreamBufferBytesAvailable(s_out))) {
+        call_bufs_free();   /* PORT2: over on both sides: the ~750 KB goes back to the pool */
+    }
     return ok;
 }
 
@@ -1577,6 +1668,9 @@ void muse_voice_call_disconnected(void)
 
 static void drain_out(void)
 {
+    if (!s_out) {
+        return;   /* PORT2: no call buffers right now: nothing to drain */
+    }
     int16_t junk[128];
     while (xStreamBufferReceive(s_out, junk, sizeof(junk), 0)) {
     }
@@ -1616,6 +1710,9 @@ extern "C" void muse_voice_call_start(void)
     if (!s_inited) {
         return;
     }
+    if (!call_bufs_alloc()) {
+        return;   /* logged in call_bufs_alloc; the call does not start */
+    }
     v_call = true;
     v_buffering = true;
     v_first_sample = 0;
@@ -1632,6 +1729,9 @@ extern "C" void muse_voice_call_start_ptt(void)
 #endif
     if (!s_inited) {
         return;
+    }
+    if (!call_bufs_alloc()) {
+        return;   /* logged in call_bufs_alloc; the call does not start */
     }
     v_call = v_ptt = v_talking = true;
     v_overflow = false;

@@ -88,6 +88,13 @@ bool muse_settings_face_down_quiet(void);
 void muse_settings_set_lift_wake(bool on);
 void muse_settings_set_face_down_quiet(bool on);
 #endif
+/* Feature package (2026-11-25): the slideshow screen and the IMU avatar
+ * reactions. Both default on; the slideshow toggle only enables/disables
+ * the slideshow screen itself (it never auto-starts when idle). */
+bool muse_settings_slideshow_on(void);
+void muse_settings_set_slideshow_on(bool on);
+bool muse_settings_imu_reactions(void);
+void muse_settings_set_imu_reactions(bool on);
 /* The size of reply text on screen, from Extra small to Extra large. Until
  * it's chosen, the screen's own default (muse_settings_set_text_size_default). */
 enum { MUSE_TEXT_XSMALL, MUSE_TEXT_SMALL, MUSE_TEXT_MEDIUM, MUSE_TEXT_LARGE, MUSE_TEXT_XLARGE, MUSE_TEXT_SIZES };

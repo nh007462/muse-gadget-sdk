@@ -164,10 +164,10 @@ static void new_reply_cb(lv_event_t *event)
     lv_anim_start(&animation);
 }
 
-void muse_latest_reply_build(lv_obj_t *tileview, muse_latest_reply_font_t font_for)
+void muse_latest_reply_build(lv_obj_t *tileview, int col, muse_latest_reply_font_t font_for)
 {
     s_font_for = font_for;
-    s_tile = lv_tileview_add_tile(tileview, 0, 0, LV_DIR_RIGHT);
+    s_tile = lv_tileview_add_tile(tileview, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
     muse_theme_set_style_bg_color(s_tile, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_tile, LV_OPA_COVER, 0);
     lv_obj_set_scrollbar_mode(s_tile, LV_SCROLLBAR_MODE_OFF);

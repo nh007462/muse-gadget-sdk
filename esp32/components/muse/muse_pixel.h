@@ -29,8 +29,8 @@
  * nearest-neighbour blocks so the pixels stay chunky.
  */
 
-#define MUSE_PX_W 64
-#define MUSE_PX_H 64
+#define MUSE_PX_W 128
+#define MUSE_PX_H 128
 
 typedef struct {
     muse_mode_t mode;
@@ -40,6 +40,20 @@ typedef struct {
     float happy;     /* 0..1 pet reaction */
     float working;   /* 0 or 1 in THINKING: a call's Muse is busy on work it was asked
                       * for, nothing playing. A renderer that ignores it shows THINKING. */
+    /* Extra reaction channels (feature package, 2026-11-25). All default to
+     * 0 in existing pose initialisers; a renderer that ignores them is
+     * unchanged. dizzy: 0..1 shake reaction, decays like happy. tilt: -1..1
+     * sustained lean from the IMU. sleepy: 0..1 night-time (IDLE only).
+     * weak: 0..1 low-battery (IDLE only). */
+    float dizzy;
+    float tilt;
+    float sleepy;
+    float weak;
+    /* Singing variant (feature package): 0..1 while music plays back
+     * (MP3 player). Only meaningful with mode SPEAKING, which the MP3
+     * worker already holds; voice replies never set it, so a renderer
+     * that ignores it — or any frame with singing == 0 — is unchanged. */
+    float singing;
 } muse_pose_t;
 
 /* Accent colour of a mode (for the surrounding UI), as 0xRRGGBB. */
@@ -52,6 +66,9 @@ uint32_t muse_pixel_working_accent(void);
 
 /* Render one frame into Muse's own MUSE_PX_W x MUSE_PX_H grid. */
 void muse_pixel_render(const muse_pose_t *pose);
+
+/* Frames rendered so far by muse_pixel_render (console observability). */
+unsigned muse_pixel_frame_count(void);
 
 /* Size (square, in screen pixels) muse_pixel_scale() blows the grid up to. */
 void muse_pixel_set_size(int px);

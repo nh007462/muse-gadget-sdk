@@ -650,7 +650,9 @@ storage_t* h264bsdAlloc()
 
 void h264bsdFree(storage_t *pStorage)
 {
-    free(pStorage);
+    /* PORT4: pStorage came from h264bsdMalloc; route the free back to
+     * whichever allocator owns it (see h264bsd_util.h). */
+    h264bsdFreeMem(pStorage);
 }
 
 /* OPT: see h264bsd_decoder.h */

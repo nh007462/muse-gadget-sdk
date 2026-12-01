@@ -70,6 +70,7 @@ static atomic_bool s_voice_notes;
 #if CONFIG_MUSE_MOTION_GESTURES
 static atomic_bool s_lift_wake, s_face_down_quiet;
 #endif
+static atomic_bool s_slideshow_on = true, s_imu_reactions = true;
 #if CONFIG_MUSE_APP_VIEW
 static bool s_apps_on;
 #endif
@@ -158,6 +159,8 @@ esp_err_t muse_settings_init(void)
     if (nvs_get_u8(s_nvs, "lift_wake", &b) == ESP_OK) atomic_store(&s_lift_wake, b != 0);
     if (nvs_get_u8(s_nvs, "face_quiet", &b) == ESP_OK) atomic_store(&s_face_down_quiet, b != 0);
 #endif
+    if (nvs_get_u8(s_nvs, "slideshow", &b) == ESP_OK) atomic_store(&s_slideshow_on, b != 0);
+    if (nvs_get_u8(s_nvs, "imu_react", &b) == ESP_OK) atomic_store(&s_imu_reactions, b != 0);
 #if CONFIG_MUSE_UI_THEME
     b=MUSE_THEME_AUTO;load_u8("ui_theme_v1",&b);
     atomic_store(&s_theme,b<=MUSE_THEME_LIGHT?b:MUSE_THEME_AUTO);
@@ -284,6 +287,22 @@ void muse_settings_set_face_down_quiet(bool on)
     save_u8("face_quiet", on);
 }
 #endif
+
+bool muse_settings_slideshow_on(void) { return atomic_load(&s_slideshow_on); }
+
+void muse_settings_set_slideshow_on(bool on)
+{
+    atomic_store(&s_slideshow_on, on);
+    save_u8("slideshow", on);
+}
+
+bool muse_settings_imu_reactions(void) { return atomic_load(&s_imu_reactions); }
+
+void muse_settings_set_imu_reactions(bool on)
+{
+    atomic_store(&s_imu_reactions, on);
+    save_u8("imu_react", on);
+}
 
 void muse_settings_set_voice_notes(bool on)
 {

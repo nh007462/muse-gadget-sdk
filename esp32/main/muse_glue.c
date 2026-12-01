@@ -18,6 +18,7 @@
 #include "sdkconfig.h"
 #if CONFIG_MUSE_AVATAR_SYNC
 #include "avatar_sync.h"
+#include "muse_extra.h"
 #include "muse_avatar.h"
 #endif
 
@@ -762,6 +763,7 @@ static bool console_line(const char *line) {
 #endif
 #if CONFIG_MUSE_AVATAR_SYNC
     if (avatar_sync_console(line)) return true;
+    if (muse_extra_console(line)) return true;
 #endif
 #if CONFIG_MUSE_WASM_APPS
     if (muse_apps_console(line)) return true;
