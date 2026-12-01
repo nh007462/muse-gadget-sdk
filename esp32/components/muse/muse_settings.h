@@ -156,6 +156,13 @@ void muse_settings_hatch_vm(char out[MUSE_VM_MAX + 1]);
 void muse_settings_hatch_token(char out[MUSE_TOKEN_MAX + 1]);
 size_t muse_settings_hatch_token_len(void);
 
+/* The gadget's own side chat (PORT7): every chat turn and voice note from
+ * the gadget lands in this side chat instead of the main chat. The chat
+ * session mints the id once and keeps it here; "" until then. */
+#define MUSE_SIDE_CHAT_MAX 36
+const char *muse_settings_side_chat_id(void);
+void muse_settings_set_side_chat_id(const char *id);
+
 void muse_settings_set_volume(int pct);
 void muse_settings_set_speaker_on(bool on);
 /* The same, made from outside the gadget (shown with "Set by phone"). */

@@ -739,3 +739,27 @@ void muse_settings_set_photo_notes(bool on)
     save_u8("photo_notes", on);
 }
 #endif
+
+/* The gadget's dedicated side chat id (PORT7), kept apart like the wake
+ * word so the rest of this file is untouched. Read from NVS on first use.
+ * Device-local (no protocol field of its own), so no listener hears it. */
+static char s_side_chat_id[MUSE_SIDE_CHAT_MAX + 1];
+static bool s_side_chat_loaded;
+
+const char *muse_settings_side_chat_id(void)
+{
+    if (!s_side_chat_loaded) {
+        s_side_chat_id[0] = '\0';
+        load_str("sidechat", s_side_chat_id, sizeof(s_side_chat_id));
+        s_side_chat_id[MUSE_SIDE_CHAT_MAX] = '\0';
+        s_side_chat_loaded = true;
+    }
+    return s_side_chat_id;
+}
+
+void muse_settings_set_side_chat_id(const char *id)
+{
+    strlcpy(s_side_chat_id, id ? id : "", sizeof(s_side_chat_id));
+    s_side_chat_loaded = true;
+    save_str("sidechat", s_side_chat_id);
+}

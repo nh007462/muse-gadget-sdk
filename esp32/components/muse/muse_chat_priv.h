@@ -111,6 +111,32 @@ static inline size_t muse_chat_node_field(char *out, size_t cap, const char *nod
     return o;
 }
 
+/* The longest side chat id a body carries; longer ones are cut. */
+#define MUSE_CHAT_SESSION_MAX 36
+/* "session_id":"<id>", for a JSON body built as text: only a session id's
+ * own characters (letters, digits, - _ . :) are kept, so nothing needs
+ * escaping. Returns the length, 0 if it doesn't fit cap. */
+static inline size_t muse_chat_session_field(char *out, size_t cap, const char *session)
+{
+    static const char head[] = "\"session_id\":\"";
+    size_t o = sizeof(head) - 1;
+    if (cap < o + MUSE_CHAT_SESSION_MAX + 3) return 0;
+    memcpy(out, head, o);
+    size_t k = 0;
+    for (const char *c = session ? session : ""; *c && k < MUSE_CHAT_SESSION_MAX; c++) {
+        char ch = *c;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' ||
+            ch == '_' || ch == '.' || ch == ':') {
+            out[o++] = ch;
+            k++;
+        }
+    }
+    out[o++] = '"';
+    out[o++] = ',';
+    out[o] = '\0';
+    return o;
+}
+
 /* Identifies spoken turns (voice notes and dictation) as coming from a small
  * microcontroller voice device, so Muse answers in short plain sentences.
  * Typed turns leave it out. */
@@ -134,6 +160,26 @@ static inline size_t muse_note_head(char *out, size_t cap, const char *node)
     size_t n = muse_chat_node_field(out + 1, cap - 1, node);
     if (!n) return 0;
     n += 1;
+    memcpy(out + n, MUSE_NOTE_FIELDS, sizeof(MUSE_NOTE_FIELDS));
+    return n + sizeof(MUSE_NOTE_FIELDS) - 1;
+}
+
+/* The note's head naming its side chat (PORT7): the session field goes
+ * right after the node field, ahead of MUSE_NOTE_FIELDS. An empty session
+ * builds exactly muse_note_head's bytes. */
+#define MUSE_NOTE_HEAD_SIDE_MAX (MUSE_NOTE_HEAD_MAX + 16 + MUSE_CHAT_SESSION_MAX + 3)
+static inline size_t muse_note_head_side(char *out, size_t cap, const char *node, const char *session)
+{
+    if (cap < MUSE_NOTE_HEAD_SIDE_MAX) return 0;
+    out[0] = '{';
+    size_t n = muse_chat_node_field(out + 1, cap - 1, node);
+    if (!n) return 0;
+    n += 1;
+    if (session && session[0]) {
+        size_t f = muse_chat_session_field(out + n, cap - n, session);
+        if (!f) return 0;
+        n += f;
+    }
     memcpy(out + n, MUSE_NOTE_FIELDS, sizeof(MUSE_NOTE_FIELDS));
     return n + sizeof(MUSE_NOTE_FIELDS) - 1;
 }

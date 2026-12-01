@@ -211,6 +211,11 @@ struct conn_t {
 
 static conn_t s_conn;
 static bool s_connected;
+/* PORT7: the gadget's dedicated side chat. s_side_id is the stored id
+ * ("" until minted); s_side_live says this connection's subscription
+ * already follows it. Session-task only. */
+static char s_side_id[MUSE_SIDE_CHAT_MAX + 1];
+static bool s_side_live;
 static muse_hatch_vm_t s_vm;       /* cached per-VM credentials */
 static bool s_vm_direct;           /* s_vm.vm_token is the device token itself */
 static char s_host[MUSE_HOST_MAX + 1];
@@ -271,6 +276,7 @@ struct turn_t {
 #endif
     bool text;               /* typed at the console: the reply goes there, unspoken */
     bool end_requested, end_sent, chat_posted, acked;
+    bool side_used;          /* PORT7: this turn's request carried the side chat's id */
     int64_t dict_id, chat_id;
     int64_t start_us, end_sent_us, chat_us, last_event_us, last_content_us;
     uint64_t sent24;         /* 24 kHz frames sent to dictation */
@@ -883,6 +889,7 @@ static void disconnect(const char *why)
         s.kind = K_NONE;
     }
     s_connected = false;
+    s_side_live = false;   /* PORT7: the subscription is gone with the connection */
 #if CONFIG_MUSE_REALTIME_VOICE
     muse_voice_call_disconnected();
 #endif
@@ -939,9 +946,90 @@ static bool resolve_vm(char *err, size_t err_cap)
     return false;
 }
 
+/* ---- PORT7: the gadget's dedicated side chat ----
+ *
+ * Every chat turn and voice note from the gadget carries the id of one
+ * side chat, minted once and kept in NVS (muse_settings_side_chat_id),
+ * so the gadget's conversation lives there instead of in the main chat.
+ * A first message with an unseen id creates the chat (the Linux client's
+ * send_chat documents the same contract), and the turn's ack names the
+ * id back. The subscription only moves onto the side chat after such an
+ * ack: subscribing to a chat the server does not have is refused, and a
+ * subscription that ends takes the whole connection with it, so moving
+ * it at connect time could loop forever before the creating message is
+ * ever sent.
+ */
+
+static void side_id_mint(char *out, size_t cap)
+{
+    uint32_t a = esp_random(), b = esp_random(), c = esp_random(), d = esp_random();
+    snprintf(out, cap, "%08lx-%04lx-4%03lx-8%03lx-%04lx%08lx",
+             (unsigned long)a, (unsigned long)(b >> 16), (unsigned long)(b & 0xfff),
+             (unsigned long)(c & 0xfff), (unsigned long)(c >> 16), (unsigned long)d);
+}
+
+/* The stored side chat's id, minting and storing one on first use. */
+static const char *side_id_ensure(void)
+{
+    if (!s_side_id[0]) {
+        strlcpy(s_side_id, muse_settings_side_chat_id(), sizeof(s_side_id));
+    }
+    if (!s_side_id[0]) {
+        side_id_mint(s_side_id, sizeof(s_side_id));
+        muse_settings_set_side_chat_id(s_side_id);
+        ESP_LOGI(TAG, "side chat: minted %s; gadget turns land there now", s_side_id);
+    }
+    return s_side_id;
+}
+
+/* The stored id was refused (the chat is gone): mint its replacement
+ * now, so the next turn creates a fresh side chat. Never a fallback to
+ * the main chat. */
+static void side_id_remint(int status)
+{
+    char fresh[MUSE_SIDE_CHAT_MAX + 1];
+    side_id_mint(fresh, sizeof(fresh));
+    ESP_LOGE(TAG, "side chat %s refused (HTTP %d); minted %s in its place - the next turn creates it",
+             s_side_id, status, fresh);
+    strlcpy(s_side_id, fresh, sizeof(s_side_id));
+    muse_settings_set_side_chat_id(s_side_id);
+    s_side_live = false;
+}
+
+/* After a /chat/stream ack: adopt the id the server names (it is the
+ * authority) and move the subscription onto the side chat, so its
+ * replies reach us. Runs on the session task; opening a stream from an
+ * ack handler is the option flow's own pattern. */
+static void side_chat_follow(const char *id)
+{
+    if (strcmp(id, s_side_id) != 0) {
+        ESP_LOGI(TAG, "side chat: the server names it %s, stored was %s; adopting", id, s_side_id);
+        strlcpy(s_side_id, id, sizeof(s_side_id));
+        muse_settings_set_side_chat_id(s_side_id);
+    }
+    if (s_side_live || !s_connected || !s_side_id[0]) {
+        return;
+    }
+    char body[16 + MUSE_SIDE_CHAT_MAX + 4];
+    snprintf(body, sizeof(body), "{\"session_id\":\"%s\"}", s_side_id);
+    if (s_conn.sub_id) {
+        send_reset(s_conn.sub_id);
+        s_conn.sub_id = 0;
+    }
+    s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson",
+                                body, true);
+    if (s_conn.sub_id) {
+        s_side_live = true;
+        ESP_LOGI(TAG, "side chat: subscription now follows %s", s_side_id);
+    } else {
+        ESP_LOGW(TAG, "side chat: subscription switch failed; the next ack retries it");
+    }
+}
+
 static bool open_subscription(void)
 {
     s_last_seq = s_last_row_seq = 0;
+    s_side_live = false;   /* PORT7: this subscription is the main chat's */
     s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", "{}",
                                 true);
     return s_conn.sub_id != 0;
@@ -1331,8 +1419,8 @@ static bool send_note_part(bool last)
  */
 static bool open_note(void)
 {
-    char head[MUSE_NOTE_HEAD_MAX];   /* names the node (muse_chat_priv.h) */
-    size_t head_len = muse_note_head(head, sizeof(head), muse_chat_node_id());
+    char head[MUSE_NOTE_HEAD_SIDE_MAX];   /* names the node and the side chat (muse_chat_priv.h) */
+    size_t head_len = muse_note_head_side(head, sizeof(head), muse_chat_node_id(), side_id_ensure());
     if (!head_len) {
         return false;
     }
@@ -1341,6 +1429,7 @@ static bool open_note(void)
         return false;
     }
     s_turn.body_sent = head_len;
+    s_turn.side_used = true;   /* PORT7: the note's head carried the side chat's id */
     if (!send_body(s_turn.chat_id, reinterpret_cast<const uint8_t *>(head), head_len, false)) {
         return false;
     }
@@ -1459,6 +1548,12 @@ static void send_chat(const char *text, const char *modality, bool spoken, cJSON
     /* The gadget's node at the top level, never chat_context (muse_chat_priv.h). */
     const char *node = muse_chat_node_id();
     cJSON_AddStringToObject(body, "node_id", node ? node : "");
+    /* PORT7: every gadget turn lands in the gadget's side chat. */
+    const char *side = side_id_ensure();
+    if (side[0]) {
+        cJSON_AddStringToObject(body, "session_id", side);
+        s_turn.side_used = true;
+    }
     if (!provided) {
         cJSON_AddStringToObject(body, "message", text);
         cJSON_AddStringToObject(body, "output_modality", modality);
@@ -2216,6 +2311,14 @@ static void on_chat_ack(stream_t *s)
     s_turn.acked = true;
     mark(M_ACK);
     ESP_LOGI(TAG, "chat/stream ack: user message %s", s_turn.user_ids[0]);
+    /* PORT7: the ack names the chat the turn landed in. */
+    const char *ack_session = cJSON_GetStringValue(cJSON_GetObjectItem(obj, "session_id"));
+    if (!ack_session && obj != root) {
+        ack_session = cJSON_GetStringValue(cJSON_GetObjectItem(root, "session_id"));
+    }
+    if (ack_session && ack_session[0]) {
+        side_chat_follow(ack_session);
+    }
     cJSON_Delete(root);
     if (s_option_sending) {
         if (!s_turn.user_ids[0][0]) {
@@ -2561,19 +2664,25 @@ static bool stream_end(stream_t *s, bool ok)
         close_stream(s);
         on_dictation_end(ok);
         break;
-    case K_CHAT:
+    case K_CHAT: {
+        int chat_status = s->status;
         if (ok) {
             on_chat_ack(s);
         }
         close_stream(s);
         s_turn.chat_id = 0;
         if (!ok) {
+            /* PORT7: the side chat itself was refused (deleted?): replace
+             * its id; the next turn creates a fresh one. */
+            if (s_turn.side_used && (chat_status == 404 || chat_status == 410)) {
+                side_id_remint(chat_status);
+            }
 #if CONFIG_MUSE_RESEND_NOTES
             s_turn.note_status = s->status;
 #endif
             turn_fail("MUSE DIDN'T TAKE IT");
         }
-        break;
+    } break;
     case K_TTS:
         tts_end(s, ok);
         break;
