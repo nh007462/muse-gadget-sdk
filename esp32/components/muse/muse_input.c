@@ -302,7 +302,7 @@ static const char *TAG = "muse_input";
 
 #define SERIAL_RX 1024         /* the driver drops what doesn't fit, so a console line must */
 #define SERIAL_LINE 1024
-#define CHAT_MAX (192 * 1024)  /* a typed message, assembled from "chat+=" lines */
+#define CHAT_MAX (192 * 1024)  /* a typed message's size limit, assembled from "chat+=" lines (PORT8: a limit, not a reservation) */
 
 static QueueHandle_t s_queue;
 static bool (*s_console_hook)(const char *line);
@@ -1734,18 +1734,42 @@ static bool read_line(char *buf, size_t cap)
  */
 static char *s_chat;        /* the message so far */
 static size_t s_chat_len;
+static size_t s_chat_cap;   /* allocated size of s_chat: grows with the message */
+
+/* Drops the assembly buffer and its state together. */
+static void chat_drop(void)
+{
+    free(s_chat);
+    s_chat = NULL;
+    s_chat_len = 0;
+    s_chat_cap = 0;
+}
 
 static void chat_line(char *piece, bool last, bool whole)
 {
     size_t n = muse_hatch_unescape(piece);
-    if (!s_chat) {
-        s_chat = heap_caps_malloc(CHAT_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        s_chat_len = 0;
+    const char *err = !whole ? "Line too long" : s_chat_len + n >= CHAT_MAX ? "Too long" : NULL;
+    if (!err && s_chat_len + n + 1 > s_chat_cap) {
+        /* PORT8: grow to the message instead of reserving the whole CHAT_MAX
+         * cap up front. Free PSRAM (~120 KB) is smaller than the cap, so the
+         * old fixed malloc failed before any message could be assembled. */
+        size_t cap = s_chat_cap ? s_chat_cap : 1024;
+        while (cap < s_chat_len + n + 1) {
+            cap *= 2;
+        }
+        if (cap > CHAT_MAX) {
+            cap = CHAT_MAX;
+        }
+        char *grown = heap_caps_realloc(s_chat, cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!grown) {
+            err = "Out of memory";
+        } else {
+            s_chat = grown;
+            s_chat_cap = cap;
+        }
     }
-    const char *err = !whole ? "Line too long" : !s_chat ? "Out of memory" : s_chat_len + n >= CHAT_MAX ? "Too long" : NULL;
     if (err) {
-        free(s_chat);
-        s_chat = NULL;
+        chat_drop();
         muse_hatch_console("error", err, NULL);
         return;
     }
@@ -1756,14 +1780,15 @@ static void chat_line(char *piece, bool last, bool whole)
     if (last) {
         muse_hatch_text_turn(s_chat);   /* frees it */
         s_chat = NULL;
+        s_chat_len = 0;
+        s_chat_cap = 0;
     }
 }
 
 /* Drops a half-sent message and ends a typed turn. */
 static void chat_cancel(void)
 {
-    free(s_chat);
-    s_chat = NULL;
+    chat_drop();
     muse_hatch_text_cancel();
 }
 #else
