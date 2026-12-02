@@ -652,7 +652,7 @@ int main(int argc,char **argv) {
     assert(argc==2); scenario=atoi(argv[1]); s_queue=input_queue=&queue; ready=true;
     s_pre=calloc(PRE_CAP_CHUNKS,sizeof(*s_pre));
 #if CONFIG_MUSE_RESEND_NOTES
-    if(scenario>=210 && scenario<=215) {
+    if(scenario>=210 && scenario<=216) {
         /* Notes that didn't send (CONFIG_MUSE_RESEND_NOTES): this build keeps
          * HELD_MAX 3 in 1024 KB. */
         assert(HELD_MAX==3 && HELD_BYTES==1024*1024);
@@ -740,6 +740,18 @@ int main(int argc,char **argv) {
             assert(strcmp(caption,"Notes still waiting to send"));
             s_rec_n=SECS(3); hold_rec(false);
             assert(s_held_count==3 && s_held[2].frames==SECS(3));
+        }
+        if(scenario==216) {
+            /* An owner change (a Link setup): the notes saved before it never go, one saved after it does. */
+            for(int i=0;i<2;i++) { REC(2,false); hold_rec(false); }
+            assert(s_held_count==2 && muse_voice_notes_saved()==2);
+            muse_voice_notes_forget();
+            REC(4,false); hold_rec(false);   /* the new owner's */
+            assert(s_held_count==3);
+            assert(held_due());   /* Muse within reach: the next send is the new owner's note, the old ones dropped */
+            assert(s_held_count==1 && s_held[0].frames==SECS(4) && muse_voice_notes_saved()==1);
+            muse_voice_notes_forget();
+            assert(!held_due() && !s_held_count && !s_waiting);
         }
 #undef REC
 #undef SECS

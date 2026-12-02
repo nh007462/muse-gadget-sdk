@@ -487,9 +487,12 @@ typedef struct {
     size_t frames;
     int64_t at_us;   /* when it was recorded */
     int tries;
+    unsigned owner;  /* s_notes_owner when it was saved */
 } held_note_t;
 
 static int s_held_count;
+/* Advanced by an owner change (muse_voice_notes_forget): a saved note of an earlier one never goes. */
+static atomic_uint s_notes_owner;
 static volatile bool s_waiting;        /* muse_voice_notes_waiting() */
 #if HOLD_NOTES
 static held_note_t s_held[HELD_MAX];   /* oldest first */
@@ -1582,6 +1585,7 @@ static void hold_rec(bool tried)
         .frames = s_rec_n,
         .at_us = esp_timer_get_time(),
         .tries = tried,
+        .owner = atomic_load(&s_notes_owner),
     };
     s_rec = NULL;
     if (tried) {
@@ -1777,6 +1781,16 @@ static bool send_held(bool quiet)
 static bool held_due(void)
 {
     static bool was_ready = true;
+    /* The oldest first: an owner change's notes are the front of the queue. */
+    unsigned owner = atomic_load(&s_notes_owner);
+    int dropped = 0;
+    while (s_held_count && s_held[0].owner != owner) {
+        drop_oldest();
+        dropped++;
+    }
+    if (dropped) {
+        ESP_LOGW(TAG, "dropped %d saved note%s: the gadget changed hands", dropped, dropped == 1 ? "" : "s");
+    }
     if (!s_held_count) {
         was_ready = true;
         s_waiting = false;
@@ -3017,6 +3031,11 @@ bool muse_voice_notes_waiting(void)
 int muse_voice_notes_saved(void)
 {
     return __atomic_load_n(&s_held_count, __ATOMIC_RELAXED);
+}
+
+void muse_voice_notes_forget(void)
+{
+    atomic_fetch_add(&s_notes_owner, 1);
 }
 
 /* The redirects above are this file's own: nothing after it (a host test that

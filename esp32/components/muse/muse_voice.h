@@ -103,6 +103,10 @@ bool muse_voice_notes_waiting(void);
 /* How many voice notes are saved to send later (PSRAM only: a restart drops them). Any task. */
 int muse_voice_notes_saved(void);
 
+/* The gadget changed hands (a Link setup's owner change): every note saved so far was the last owner's, and none of
+ * them goes. Any task; the voice task drops them before it sends a saved note again. Notes saved after it stay. */
+void muse_voice_notes_forget(void);
+
 /* A voice note over Wi-Fi is under way (recorded, going up, or its reply on
  * its way; a saved note going up too) or a call is on. Any task. */
 bool muse_voice_wifi_busy(void);
