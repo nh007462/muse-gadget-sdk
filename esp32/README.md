@@ -23,6 +23,11 @@ the devices you already own and anything you build with a local HTTP API.
 Then hack on it: add a display, a button, or support for a board we haven't
 tried yet, and build your own Muse gadget.
 
+For optional software H.264 home-avatar playback on S3/P4, reusable pixel packs
+and white-background removal, see the [avatar rendering overview](docs/avatar-rendering.md).
+The [S3 2.06 fixes and validation](docs/avatar-validation-s3-206.md) explain the
+memory profile required on that board.
+
 > **Note:** Built by hackers, for hackers, just for fun. Flashing custom
 > firmware can brick boards and void warranties. Proceed at your own risk!
 
@@ -168,6 +173,9 @@ not apply to it. Use the display and its BOOT button for setup.
 | Yellow, blinking | Reconnecting |
 | Purple | Not paired |
 | Red, blinking | Something went wrong: check the log |
+| Purple, blinking | Pair the device again: its VM no longer accepts it |
+| Yellow, slow breathing | Unlock your VM in the app |
+| Red, slow blink, or two or three short flashes | The VM refused the device, or failed its security check |
 
 To reset the device and set it up again, hold the button for 5 seconds.
 
@@ -338,6 +346,7 @@ serial logs because its vendor LED ring is not a Muse status indicator.
 | Waveshare ESP32-S3-Touch-LCD-3.5 | Status on screen, images | `tools/board.sh waveshare-s3-lcd-35 build` |
 | Waveshare ESP32-S3-Touch-LCD-3.5 (UI) | UI, touch, BOOT push-to-talk, settings, images | `tools/muse/board.sh build s3lcd35` |
 | DFRobot UNIHIKER K10 | UI, A push-to-talk, B menu, RGB status LEDs | [K10 setup](devices/dfrobot-unihiker-k10.md), `tools/muse/board.sh build k10` |
+| WeatherXM WG1200 | 4" 480×480 touch UI, text replies, buzzer, BMP390 + SX1262 LoRa weather sensors, images, dual-boot | [WG1200 setup](devices/wxm-wg1200.md), `tools/muse/board.sh build wg1200` |
 
 See [`devices/`](devices) for each board's hardware, features, and where to
 buy one.
@@ -383,6 +392,14 @@ on top of `sdkconfig.defaults`. To add a board, copy the closest one and change
 the chip, button pin, status light, and flash size.
 [`devices/README.md`](devices/README.md#add-a-board) covers the details, or ask
 Muse Code to do it for you.
+
+To apply a reusable pixel-art appearance without writing a renderer for each
+avatar, enable the experimental [data-only pixel-avatar path](docs/pixel-avatars.md).
+The [shared converter](../avatar_pixel/README.md) compiles images into bounded
+sprite packs; one local renderer supplies generic reactions. New packs do not
+require a firmware rebuild. Inputs and generated personal assets stay private.
+For a flat white source backdrop, optional [local background matting](docs/avatar-background.md)
+keeps normal rendering and the original cache intact while compositing a foreground mask.
 
 To put your own avatar on a board's screen, plug in the board and run
 `python3 tools/muse/avatar.py`. It asks your Muse to redraw its avatar as the

@@ -114,6 +114,7 @@ before adding a feature to one.
 | Waveshare ESP32-S3-Touch-LCD-3.5 | `esp32s3` | `devices/sdkconfig.waveshare-s3-lcd-35` | `tools/board.sh waveshare-s3-lcd-35` |
 | Waveshare ESP32-S3-Touch-LCD-3.5 (UI) | `esp32s3` | `devices/sdkconfig.muse;devices/sdkconfig.muse-waveshare-s3-lcd-35` | `tools/muse/board.sh build s3lcd35` |
 | DFRobot UNIHIKER K10 | `esp32s3` | `devices/sdkconfig.muse;devices/sdkconfig.muse-dfrobot-unihiker-k10` | `tools/muse/board.sh build k10` |
+| WeatherXM WG1200 | `esp32s3` | `devices/sdkconfig.muse;devices/sdkconfig.muse-wxm-wg1200` | `tools/muse/board.sh build wg1200` |
 
 The default profile expects the C5 DevKitC-1: an addressable status LED on
 GPIO27, the BOOT button on GPIO28 (active low), 8 MB flash and quad PSRAM.
@@ -199,8 +200,8 @@ controls and unverified hardware behavior.
 ### Boards with the full UI, by hand
 
 `tools/muse/board.sh build|flash <s3|s3-gadget|s3-video|s3n|s3-18|s3-216|s3-206|185b|185c|143c|143|146|lilygo175|mosaico|aipi|atk-box|atk-box2|box3|c6|c6-206|c6ble|watcher|watcher-gadget|watcher-video|sticks3|crowpanel-43|plus2|cardputer-adv|atoms3|stopwatch|stopwatch-video|triviapod|xiao147|cores3|cores3lite|core2|fnk0104b|jc3248w535|lcd7|lcd128|lcd349|spotpear|vn183|ai-passport|echoear|p4lcd35|rorolee|lcd19|smartring-plus|s3lcd35|k10> [SERIAL|PORT]`
-builds one board in `build-muse-<profile>/`, logs to
-`/tmp/muse_build_<board>.log`, and clears `managed_components/` before and
+builds one board in `build-muse-<profile>/`, logs to `muse_build.log` there
+(an esptool flash to `muse_flash.log`), and clears `managed_components/` before and
 after so it doesn't clash with other boards. When flashing, it finds the
 board's port with `tools/muse/ports.py`, by the USB device behind it rather
 than the port name, which changes when boards are re-cabled. With several
@@ -478,32 +479,40 @@ python3 tools/muse/avatar.py --status           # host selection, checked builds
 ```
 
 It checks the board, asks their Muse for the renderer through the board,
-checks it on the host and builds the firmware with it in a copy of the tree,
+checks it on the host and builds the firmware with it in a copy of the tree
+(with the `portable/`, `protocols/` and `xplat/` beside it that the build reads),
 and only then saves it to `components/muse/avatar/muse_pixel.c` (gitignored)
 and flashes. It doesn't rebuild their own `build-muse-*/`: flashing that with
 `tools/muse/board.sh` before a `board.sh build` puts the previous avatar back.
 `--restore` rechecks the selected source and builds it before changing the
-selection. A previous default is remembered too. With `--no-flash`, only the
-host selection changes; the checked build is retained and the device stays as
-it was. `--status` needs no board and reports this computer's selection and
-this tool's flash history; it cannot identify what the attached board runs.
-Progress and errors go to stderr. Relay the line that starts with `Muse drew:`
-and the GIF paths. On failure, pass the message on. The exit status says what
-kind of failure it was:
+selection. A previous default is remembered too. It keeps the board's firmware
+profile: a BLE gadget build (`s3-gadget`, `watcher-video`) gets its own
+profile back, never the Wi-Fi one, and it asks for `--board` when it can't
+tell which. The renderer check needs the AddressSanitizer and UBSan runtimes
+here (libasan and libubsan with GCC, compiler-rt with Clang). With
+`--no-flash`, only the host selection changes; the checked build is retained
+and the device stays as it was. `--status` needs no board and reports this
+computer's selection and this tool's flash history; it cannot identify what
+the attached board runs. Progress and errors go to stderr. Relay the line that
+starts with `Muse drew:` and the GIF paths. On failure, pass the message on.
+The exit status says what kind of failure it was:
 
 - **2**: no board, or it can't do this (or another `avatar.py` is still
-  running: let it finish). If it says the board doesn't answer,
-  rerun with `--board s3` or `--board aipi` (from the board's name, or ask) to
-  flash firmware that can. On the C6 boards, follow the manual steps in
+  running: let it finish). If it can't tell the board's firmware profile or
+  build options, ask the person which the board runs, then rerun with that
+  `--board` or those options. If it says the board doesn't answer, rerun with
+  `--board s3` or `--board aipi` (from the board's name, or ask) to flash
+  firmware that can. On the C6 boards, follow the manual steps in
   `tools/muse/AVATAR_RECIPE.md`.
 - **3**: the board isn't on Wi-Fi, or it isn't paired in the Muse app and has
   no device token, so their Muse isn't connected. Tell them, and point them to
   the Muse app (or the setup page on test builds).
-- **1**: Muse's file still fails after two fix rounds, or the build or flash
-  failed. A file that fails a check or the build isn't saved: their avatar is
-  as it was. If only the flash failed, the new avatar is saved (the one before
-  is `muse_pixel.c.prev`) and its checked build stays in
-  `components/muse/avatar/firmware-BOARD/`; the error says how to flash it.
+- **1**: Muse's file still fails after two fix rounds, the build or flash
+  failed, or the sanitizers can't run here. A file that fails a check or the
+  build isn't saved: their avatar is as it was. If only the flash failed, the
+  new avatar is saved (the one before is `muse_pixel.c.prev`) and its checked
+  build stays in `components/muse/avatar/firmware-BOARD/`; the error says how
+  to flash it.
 
 Don't commit anything in `components/muse/avatar/`. To see what the board
 says, run `python3 tools/muse/chat.py --status`. To ask their Muse something,
@@ -544,6 +553,16 @@ The status LED (or the edge bars or avatar on display boards) shows the state:
 | yellow, blinking | VM switching or connection lost |
 | purple | unpaired |
 | red, blinking | error |
+| purple, blinking | the VM no longer knows this device's key, or this board can't use it: pair again |
+| yellow, slow breathing | the VM is locked; unlock it from the owner's phone |
+| red, slow blink | the VM refused this device's session |
+| yellow, short flashes | the VM's device sign-in service is unavailable |
+| red, two flashes | the VM could not prove it holds the device key |
+| red, three flashes | the VM's attestation did not verify |
+
+The last six apply only to a device paired with a device key (a build with
+`CONFIG_HOMEHUB_DEVICE_KEY_AUTH`, off by default); it keeps retrying in every
+one of them.
 
 Button (BOOT on the dev boards):
 
@@ -642,7 +661,13 @@ pairing (`muse_ble_gate.c`, `tests/test_muse_ble_gate.py`). The USB console
 no window, set up or not: the wired console is fully open, so an automated
 run never waits on a person. Every unpair and reset also clears the bonded phones
 and the Muse server, VM and device token set by hand
-(`tests/test_link_reset_forgets_pairings.py`). The factory-test service
+(`tests/test_link_reset_forgets_pairings.py`), and wipes the owner's apps,
+files and offline clips on every build, with or without apps, the avatar or
+the queue (`main/owner_data.c`, `tests/test_owner_data.py`): marked in NVS
+before the pairing's erase (no reset without the mark) and asked again once
+the old session is gone,
+erased a sector at a time in the background, and finished by the next boot
+of whichever image if cut short. The factory-test service
 (`main/factory_test.c`) answers only while the gadget isn't set up or the
 owner's setup window is open, and on a release build it notifies the
 gadget's presses only then (`tests/test_factory_test_access.py`).
@@ -680,6 +705,10 @@ builds, the DevKitC-1 default included, don't have the option and don't change.
   turns included.
 - The voice session never sends `link.register`: Link's own control
   connection keeps the device's registration.
+- The admission record names no device class, on any board: Muse's wearable
+  class (`mcu-wearable`) drops speech it takes as not addressed to it, which
+  loses a call's opening sentences (#344). Spoken turns outside calls still
+  send it, for short plain replies (`MUSE_CHAT_SPOKEN_DEVICE`).
 - Muse's greeting is off by default (`CONFIG_MUSE_REALTIME_VOICE_GREETING`).
 - Every way out of a call sends `POST /voice/end-call` while the connection
   is up: closing the media alone doesn't end a call. Server policy may also
@@ -762,9 +791,10 @@ Link's control stream, tunnel and agent-name fetch use the VM's Gadget API
 (`ServiceType::Gadget`: `/api/gadget/control`, `/api/gadget/tunnel` and
 `/api/gadget/me`), and avatar sync and its clip export read
 `/api/gadget/identity` and its avatar files through
-`noise_ctrl_req_open_gadget_api()`. The device session over BLE (BLE-only
-gadgets, through the phone's relay) keeps its control stream on the daemon's
-`POST /link-control`. The requests below go to the VM's daemon.
+`noise_ctrl_req_open_gadget_api()`, or `noise_ctrl_req_open_gadget_api_hdr()`
+for the reply's headers (the still's ETag and Retry-After). The device session
+over BLE (BLE-only gadgets, through the phone's relay) keeps its control stream
+on the daemon's `POST /link-control`. The requests below go to the VM's daemon.
 
 `CONFIG_HOMEHUB_DAEMON_REQUESTS` (on by default, on every board, Link-only
 builds included) lets firmware open its own HTTP requests to the VM's daemon
@@ -1031,8 +1061,8 @@ the design, the Wi-Fi protocol and the numbers.
   44 KB (and 33 KB for VP8; `CONFIG_MUSE_VP8_IRAM` picks less or more) that a
   Wi-Fi + BLE + UI build on the S3 can't spare (LVGL's task then fails to
   start).
-- **Test** with `tests/test_muse_video.py` (the ring and the Wi-Fi messages,
-  and the wiring under the options), `tests/test_video_untrusted.py`
+- **Test** with `tests/test_muse_video.py` (the ring and the Wi-Fi messages),
+  `tests/test_video_untrusted.py`
   (hostile sizes, the port's guards, every band seam and scale drawn with
   guard bytes after each piece, every converter row written exactly),
   `tests/test_tinyh264_pie.py` and
@@ -1229,8 +1259,8 @@ its constants.
   After the commit `mg_glue_setup_changed()` drops a token proof made with
   the old key, and on Muse boards the VM session reconnects with the new
   pair. A committed re-setup is an owner change: the last owner's passcode,
-  face and offline clips go (`passcode_forget()`), and so do their apps,
-  the Muse server, VM and token set by hand, and the earlier phones' bonds
+  face and offline clips go (`passcode_forget()`), and so do their apps and
+  files (`owner_data_forget()`), the Muse server, VM and token set by hand, and the earlier phones' bonds
   (`owner_change_forget()`; the phone that just set the gadget up keeps its
   own, `ble_server_forget_bonds_but_connected()`). The owner change's mark
   (`owner_wipe`, written before the commit point) is retired only once the
@@ -1429,11 +1459,17 @@ its constants.
   outbox holds anything, a client's Control command that answers through it
   waits as a command (`mg_cmdq_t`, 192 B, in order) and runs once the outbox
   is empty, so one command's answer always fits; a token proof and the
-  device session's messages never wait. A live turn's own frames
-  (change_data_type, Data, stop_mic) pass queued replies, and button_down /
-  button_up go at once when no capture control is queued; 2 notification
-  slots stay free while capturing (data_room; the stack's own keep is 4
-  msys blocks). `test_ptt_ordering`: request_status bursts during talk
+  device session's messages never wait, nor do the commands applied in line
+  with the Data writes (`mg_proto_host_command`: the selector, an A/V
+  anchor, a flush, a throughput start or stop), whose answers wait in order
+  for room (`inlq`). Each Control write carries its arrival
+  (`mg_proto_write_at`): a stream start the worker runs later leaves a
+  selector sent after it alone, and a `read_clip` that arrived during a send
+  test is busy even if the test's stop went first. A live
+  turn's own frames (change_data_type, Data, stop_mic) pass queued replies,
+  and button_down / button_up go at once when no capture control is queued;
+  2 notification slots stay free while capturing (data_room; the stack's own
+  keep is 4 msys blocks). `test_ptt_ordering`: request_status bursts during talk
   holds on a ready link, a slow link (audio held at the release) and a
   4-buffer stack: every frame, every reply in order, the gestures at once.
 - **Security draws**: every key, nonce or passkey an
@@ -1526,7 +1562,8 @@ its constants.
 - **link.register's family** (`main/register_family.h`,
   `../protocols/README.md` Node family): every build of this SDK
   registers `device_family` `"gadget"` (BLE-only, Wi-Fi + BLE and Wi-Fi
-  only). `model_id` is the board's overlay id, `CONFIG_MUSE_DEVICE_MODEL_ID="muse-gadget-<board>"` on the
+  only); a product that embeds the SDK can name its own with
+  `MUSE_DEVICE_FAMILY` (`docs/product-integration.md`). `model_id` is the board's overlay id, `CONFIG_MUSE_DEVICE_MODEL_ID="muse-gadget-<board>"` on the
   line after the overlay's target (profiles of one board share it; the
   overlay-less C5 DevKitC-1 keeps `muse-gadget`); the catalog code (`SCW1`,
   `M5SW`, `EMO1`, `WC6`, `W175`) stays in the advertised name only
@@ -2937,7 +2974,7 @@ For app authoring and the guide to send Muse, see
   1.5 s, and the task watchdog at
   15 s on both idle tasks and the gadget watchdog's users (`muse_wdt.h`), each
   ending in a panic and a restart. Don't turn them off or loosen them in an
-  overlay (`tests/test_watchdogs.py` fails, and `cmake/validate_config.cmake`
+  overlay (`cmake/validate_config.cmake`
   stops a musegadgets BLE build whose generated `sdkconfig` has them off or
   looser, as an old one does: delete it and build again); a board that trips them gets its
   cause fixed, or a tuned value with the evidence beside it. The restart
@@ -3076,7 +3113,9 @@ For app authoring and the guide to send Muse, see
   changes, so no two images share a string. It's `PROJECT_VER`, so
   `esp_app_get_description()->version`, DIS Firmware Revision, Link
   `device_info` / `pairing_ready` (`firmware_version`), the boot log and
-  Settings all show it. `-DPROJECT_VER=...` still overrides it. Tags are made
+  Settings all show it. `-DPROJECT_VER=...` still overrides it, and a project
+  that includes the SDK with its own `version.txt` keeps that version
+  (`docs/product-integration.md`). Tags are made
   at release (never by a build): bump `version.txt`, commit, tag
   `<CODE>-vX.Y.Z` for each board released from that commit. The OTA gate
   compares the numbers; with equal numbers any other string counts as newer,
@@ -3125,8 +3164,12 @@ For app authoring and the guide to send Muse, see
 - Planned restarts go through `muse_restart(why)` (`components/muse_restart`),
   never a bare `esp_restart()`: it marks them in RTC memory so the next boot
   reads as a software restart, and a watchdog reset without the mark stays a
-  real one (ESP-Iris counts those toward its crash loop). A reboot out of a
-  failure stays `esp_restart()`. Each boot logs how it began (`link.main:
+  real one (ESP-Iris counts those toward its crash loop). It runs on its
+  caller's stack, so a caller on any stack not sized for it (a timer
+  callback, the BLE host, a console, key watch or UI task) uses
+  `muse_restart_soon(why)` (`tests/test_restart_stack.py`). A reboot out of a
+  failure stays unmarked: `esp_restart()` where the test allows it, or
+  `muse_restart_failure_soon()` off a small stack. Each boot logs how it began (`link.main:
   boot: ...`); on the ESP-Mosaico `tools/muse/iris_bench.py boot` asks. The
   S31's `esp_restart()` comes back as an RTC watchdog reset with ESP-IDF
   master, so there `muse_restart()` ends in the ROM's system reset (the
@@ -3289,9 +3332,8 @@ handled in `noise_control.cpp` itself; everything else goes through
    files to `main/CMakeLists.txt`.
 5. **Keep `link.register` small.** It's printed into at most 8 KB, and a
    device whose registration doesn't fit never registers.
-6. **Add a host test** in `tests/`. `test_link_sensecap_sensors.py` checks
-   that `sensors.read` is advertised and dispatched under the same option, and
-   runs its parser against a harness.
+6. **Add a host test** in `tests/` that runs the command's code against a
+   harness, as `test_link_sensecap_sensors.py` does with its parser.
 7. **Update the guides** (Describe your device, above) only if the command
    needs a rule its description can't carry.
 

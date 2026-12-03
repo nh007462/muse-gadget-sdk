@@ -81,6 +81,15 @@ void noise_ctrl_set_node_id(const char *node_id);
 // tick at once.
 void noise_ctrl_set_power_save(bool on);
 
+// Copies the host the control session dials (the provisioned noise_host, or
+// the default). False when it does not fit `cap`.
+bool noise_ctrl_get_host(char *out, size_t cap);
+
+// Whether this build can bind to a VM that must attest: it has an attestation
+// verifier (noise_device_key_attestation.h) and its control session can
+// receive the largest msg2 (evidence included). Boards without PSRAM cannot.
+bool noise_ctrl_attestation_supported(void);
+
 bool noise_ctrl_connect(const char *vm_id, const char *auth_token,
                         const char *network_ssid);
 
@@ -235,6 +244,11 @@ int64_t noise_ctrl_req_open_hdr(const char *verb, const char *path,
 int64_t noise_ctrl_req_open_gadget_api(const char *verb, const char *path,
                                        const char *const *headers, bool end_body,
                                        noise_ctrl_req_cb cb, void *ctx);
+// noise_ctrl_req_open_hdr() on the Gadget API: its response headers too.
+int64_t noise_ctrl_req_open_gadget_api_hdr(const char *verb, const char *path,
+                                           const char *const *headers, bool end_body,
+                                           noise_ctrl_req_cb cb, noise_ctrl_req_hdr_cb hdr_cb,
+                                           void *ctx);
 // Queues body bytes (copied). Waits up to wait_ms for room; false if none.
 bool noise_ctrl_req_send(int64_t id, const void *data, size_t len,
                          bool end_body, int wait_ms);

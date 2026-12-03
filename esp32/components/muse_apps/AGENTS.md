@@ -234,7 +234,8 @@ board-defined descriptors against well-known definitions.
 background task (PSRAM stack). It runs requests in order, using at most two
 of Link's three slots: a chat subscription plus another request. Requests
 carry `x-request-id` and `x-app-id`; refusals log status and the start of the
-body. State files are written whole in one request. Chat holds eight
+body. State files are written whole in one multipart `POST /fs/upload`, the
+gadget's write route (`/fs/write` is the owner's). Chat holds eight
 messages (about 70 KB of the budget), with one unread `CHAT_TEXT` at a time.
 
 Installed apps use the 2 MB `apps` LittleFS partition, up to 24 apps. Each
@@ -254,7 +255,11 @@ on during flash operations, otherwise internal RAM. Unpairing wipes files.
 
 Both partitions are in every 16 MB Muse table, even without apps: OTA keeps
 the installed table. A board with an older table keeps apps in memory until
-restart and has no file storage; 8 MB tables have neither partition.
+restart and has no file storage; 8 MB tables have neither partition. So every
+build wipes both when the gadget changes hands, apps or not
+(`main/owner_data.c`): without apps they are erased raw, and the store's
+`forget` mark stays in NVS until they are blank, so an apps image flashed
+meanwhile wipes them before showing either.
 
 ## Commands and bench tools
 
@@ -283,7 +288,8 @@ install, with `--id`, `--name`, `--icon`, `--color` overrides. `--run ID`,
 `--remove ID`, `--list`, `--launcher` and `--key` drive the remaining app
 controls. `--files`, `--file-put PATH`, `--file-upload FILE` (USB up to
 256 KB), `--file-remove NAME` drive files. `--put PATH APP` writes to the
-VM with gadget credentials. `--stop`, `--status`, `--logs`, `--api`
+VM with gadget credentials (`POST /fs/upload`), only in an app's folder
+(`workspace/gadgets/apps/<name>/`). `--stop`, `--status`, `--logs`, `--api`
 (`--out api.capabilities.json` for `build.py --capabilities`) and `--event TYPE,A,B` support
 bench checks. `include/muse_apps.h` lists console lines, including
 `app.press=talk|second,down|up` for simulated button edges.
@@ -299,7 +305,7 @@ python3 -m unittest tests.test_wasm_apps tests.test_app_api \
 ```
 
 These check generated API/header consistency, examples, rejected modules,
-module wiring, memory placement and accounting, capability descriptors,
+memory placement and the budget, capability descriptors,
 chat parsing/storage, catalog/files (with sanitizers) and guide freshness.
 Check skipped tests: app compilation is skipped without a WASM compiler.
 
