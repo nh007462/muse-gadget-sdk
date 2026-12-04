@@ -199,6 +199,8 @@ extern void muse_bigpool_release(void *p) __attribute__((weak));
 /* Blocks at least this large try the arena first. */
 #define H264BSD_ARENA_MIN 8192
 
+#define H264BSD_HOT_FLOOR (32 * 1024)   /* main SRAM kept free for everything else (BLE, tasks) */
+
 static inline void *h264bsdMalloc(size_t n)
 {
     if (n >= H264BSD_ARENA_MIN && muse_bigpool_alloc) {
@@ -215,7 +217,18 @@ static inline void *h264bsdMalloc(size_t n)
         }
     }
     void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA);
+    if (p) {
+        return p;
+    }
+    /* Main SRAM only while the hot blocks' floor stays free past this
+     * block too: a mid-size block parked here eats the room
+     * h264bsdMallocHot is careful to keep, and a picture-sized one was
+     * never going to fit anyway. NULL is an answer the decoder handles
+     * (MEMORY_ALLOCATION_ERROR). */
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) >= n + H264BSD_HOT_FLOOR) {
+        return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA);
+    }
+    return NULL;
 }
 
 /* Free a block from h264bsdMalloc/h264bsdMallocHot: arena blocks go
@@ -235,7 +248,6 @@ static inline void h264bsdFreeMem(void *p)
 /* The two small blocks used for every macroblock (the macroblock layer and
  * the slice group map): main SRAM when it has room, which is a little faster
  * than PSRAM, else PSRAM; never LP RAM. */
-#define H264BSD_HOT_FLOOR (32 * 1024)   /* main SRAM kept free for everything else (BLE, tasks) */
 static inline void *h264bsdMallocHot(size_t n)
 {
     /* Main SRAM only while it stays well stocked: on the S3, with BLE, the UI
