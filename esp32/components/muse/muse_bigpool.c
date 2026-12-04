@@ -9,15 +9,19 @@
 
 static const char *TAG = "bigpool";
 
-/* The worst concurrent borrow sets the size:
- *   kept-note 480K + slideshow frame 434K            =  914K
- *   call set ~752K + video frames/clip ~283K         = 1035K
- *   call set ~752K + slideshow frame 434K            = 1186K (over: the
- *   slideshow decode then falls back to the heap, as before the arena)
- * The arena REPLACES resident holds (slideshow front frame 434K and the
- * video frame buffers 230K were allocate-once-hold-forever before), it
- * does not add on top of them. */
-#define POOL_BYTES 1150000
+/* PORT11: the arena is sized for the one borrow that must never fail
+ * on a decayed heap -- the 434K display/slideshow frame -- plus header
+ * slack. The PORT9-era sizing (1150000) also kept the kept-note and
+ * most of the call set inside the arena, but its 1.15 MB permanent
+ * reservation starved the rest of the budget: steady free PSRAM fell
+ * to ~380 KB and every avatar admission gate (1 MiB reserve) stayed
+ * shut. Concurrent sets now split between the arena and the general
+ * heap, which is the fallback the borrowers were built with:
+ *   kept-note 480K (arena) + slideshow frame 434K (heap)  =  914K
+ *   call set ~752K (split)  + video frames/clip ~283K     = 1035K
+ * Every ladder step stays >= the 434K frame need (434,344 with the
+ * block header), so even a decayed-boot arena can serve a frame. */
+#define POOL_BYTES 500000
 
 typedef struct blk {
     size_t size;          /* bytes, header included */
@@ -49,7 +53,7 @@ bool muse_bigpool_init(void)
             return false;
         }
     }
-    static const size_t ladder[] = { POOL_BYTES, 900000, 700000, 500000 };
+    static const size_t ladder[] = { POOL_BYTES, 460000, 440000 };
     for (size_t i = 0; i < sizeof(ladder) / sizeof(ladder[0]); i++) {
         s_pool = heap_caps_malloc(ladder[i], MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (s_pool) {
