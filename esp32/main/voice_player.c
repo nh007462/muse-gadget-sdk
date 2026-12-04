@@ -29,7 +29,7 @@
 static const char *TAG = "link.voice_player";
 
 // Ten seconds of reply, so synthesis can run well ahead of playback.
-#define BUFFER_BYTES      (10 * VOICE_PLAYER_RATE * sizeof(int16_t))
+#define BUFFER_BYTES      (5 * VOICE_PLAYER_RATE * sizeof(int16_t))  /* PORT11: 5 s (was 10 s); the prebuffer is unchanged */
 // Start playing once this much is buffered, to ride out network hiccups.
 #define PREBUFFER_BYTES   (600 * VOICE_PLAYER_RATE / 1000 * sizeof(int16_t))
 // Samples moved to I2S per write: 20 ms.
