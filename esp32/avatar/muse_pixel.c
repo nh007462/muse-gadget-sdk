@@ -1005,15 +1005,18 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
     const char *const *rows = style == EYES_WIDE ? EYEW : EYE;
     int n = style == EYES_WIDE ? 17 : 15;
     int top = cy - (style == EYES_WIDE ? 9 : 8);
-    /* Lids close from the top: skip the upper rows as openness drops, and
-     * the lid's edge stays a dark line. */
+    /* Lids close from the top: the lid's skin covers the upper rows as
+     * openness drops, but the lash band (rows 0..4) is the lid's edge, so
+     * it travels down with the lid instead of being erased by it. Draw
+     * the iris rows still visible below the lid, then stamp the whole
+     * lash band — flick included — at the lid's edge. */
     int skip = iround((1 - openness) * (n - 2));
-    stamp_eye(rows + skip, n - skip, x0, top + skip, skip != 0, mirror);
-    if (skip > 0) {
-        for (int k = -5; k <= 5; k++) {
-            px(cx + k, top + skip, C_IRIS);
-        }
+    const int band = 5;              /* lash rows at the top of each bitmap */
+    int first = band + skip;         /* first iris row below the lid */
+    if (first < n) {
+        stamp_eye(rows + first, n - first, x0, top + first, skip != 0, mirror);
     }
+    stamp_eye(rows, band, x0, top + skip, false, mirror);
 }
 
 static void draw_blush(int x, int y, float strength)
