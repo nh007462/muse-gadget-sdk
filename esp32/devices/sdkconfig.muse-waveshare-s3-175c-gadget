@@ -98,3 +98,38 @@ CONFIG_MUSE_REALTIME_VOICE=y
 CONFIG_MUSE_HATCH_COMPACT_BUFFERS=y
 CONFIG_MUSE_CJK_FONT=y
 CONFIG_MUSE_DEFAULT_VOLUME=70
+
+# VP8 stays off, as in the PC production build: with it on, the
+# app outgrows its 4 MiB OTA partitions (CI run 48005585474:
+# bin 0x421000, overflow 0x21000). The decoder set is H.264 only.
+# CONFIG_MUSE_VIDEO_VP8 is not set
+
+# --- Production parity (2026-12-08) -------------------------------------
+# The lines below override the upstream profile above to match the PC
+# production build's effective sdkconfig exactly: that build (version
+# 1.0.0+g3e2dd9c1, bin 3,870,720 B) is the firmware that actually ships
+# on the device, and the profile above on its own does not reproduce
+# it -- with the chain's BLE audio / LVGL / VP8 choices the app also
+# outgrows its 4 MiB OTA partitions. Later lines win in a defaults
+# file, and this file is last in the chain.
+# CONFIG_ESP_INT_WDT is not set
+# CONFIG_ESP_TASK_WDT_EN is not set
+CONFIG_HOMEHUB_BLE_PRODUCT_CODE=""
+CONFIG_HOMEHUB_MODEL_NAME=""
+CONFIG_LV_OS_NONE=y
+CONFIG_LV_USE_BUILTIN_MALLOC=y
+CONFIG_LV_USE_BUILTIN_SPRINTF=y
+CONFIG_LV_USE_BUILTIN_STRING=y
+# CONFIG_LV_USE_LOG is not set
+CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+CONFIG_LV_DEF_REFR_PERIOD=33
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
+# CONFIG_LV_OBJ_STYLE_CACHE is not set
+# CONFIG_LV_THEME_DEFAULT_DARK is not set
+# CONFIG_MUSE_AVATAR_FACE is not set
+# CONFIG_MUSE_BOOTGUARD is not set
+# CONFIG_MUSE_GADGET_BLE_AUDIO is not set
+# CONFIG_MUSE_STACKS_IN_PSRAM is not set
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=256
+# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set
