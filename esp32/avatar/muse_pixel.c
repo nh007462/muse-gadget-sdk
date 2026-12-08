@@ -1984,60 +1984,19 @@ static void draw_pack_props(const muse_pixel_artpack_t *pk, const avatar_t *j,
  * Renders packs carrying an exact RGB565 base bitmap without palette
  * quantization, procedural outline repaint, or squash/stretch distortion.
  * In neutral rest pose the silhouette matches the source artwork verbatim;
- * animation is achieved via rigid integer translation, part-swap overlays
- * for non-neutral eyes/mouth, and palette-matched foreground props. */
+ * animation is achieved via rigid integer translation, full-rect supplied
+ * part-swap overlays for non-neutral eyes/mouth, supplied prop stamps, and
+ * silhouette-safe background/perimeter decorations (never covering the face). */
 #define RGB565_TRANSPARENT 0xF81F
 
-static void stamp565(const char *const *rows, int nrows, int x0, int y0, uint16_t fill, uint16_t alt)
+static void blit_rect565(const uint16_t *src, int x0, int y0, int w, int h, bool mirror)
 {
-    for (int r = 0; r < nrows; r++) {
-        for (int c = 0; rows[r][c]; c++) {
-            char ch = rows[r][c];
-            if (ch == '#') {
-                px565(x0 + c, y0 + r, fill);
-            } else if (ch == 'o') {
-                px565(x0 + c, y0 + r, alt);
-            }
-        }
-    }
-}
-
-static void stamp_eye565(const char *const *rows, int nrows, int x0, int y0, bool lid, bool mirror,
-                         int iris_l, int iris_r, uint16_t dark, uint16_t green)
-{
-    for (int r = 0; r < nrows; r++) {
-        int len = (int)strlen(rows[r]);
-        for (int c = 0; c < len; c++) {
-            char ch = rows[r][mirror ? len - 1 - c : c];
-            if (ch == 'o' && mirror) {
-                ch = '#';
-            }
-            if (ch == '#') {
-                px565(x0 + c, y0 + r, dark);
-            } else if (ch == 'g') {
-                px565(x0 + c, y0 + r, green);
-            } else if (ch == 'o') {
-                px565(x0 + c, y0 + r, lid ? dark : 0xFFFF);
-            }
-        }
-        if (mirror && !lid) {
-            for (int c = 0; c < len; c++) {
-                if (rows[r][c] == 'o') {
-                    px565(x0 + (len - 1 - iris_r) + (c - iris_l), y0 + r, 0xFFFF);
-                }
-            }
-        }
-    }
-}
-
-static void apply_eye_patch565(const uint16_t *patch, int x0, int y0, int pw, int ph)
-{
-    if (!patch) {
+    if (!src) {
         return;
     }
-    for (int r = 0; r < ph; r++) {
-        for (int c = 0; c < pw; c++) {
-            uint16_t v = patch[r * pw + c];
+    for (int r = 0; r < h; r++) {
+        for (int c = 0; c < w; c++) {
+            uint16_t v = src[r * w + (mirror ? (w - 1 - c) : c)];
             if (v != RGB565_TRANSPARENT) {
                 px565(x0 + c, y0 + r, v);
             }
@@ -2045,119 +2004,87 @@ static void apply_eye_patch565(const uint16_t *patch, int x0, int y0, int pw, in
     }
 }
 
-static void draw_eye565(const muse_pixel_artpack_t *pk, int ex, int ey, float openness,
-                        eye_style_t style, int gxo, int gyo, int side)
+static void draw_eyes_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy,
+                                 float open, eye_style_t style)
 {
-    bool mirror = side > 0;
-    uint16_t dark = pk->eye_dark_rgb565;
-    uint16_t green = pk->eye_green_rgb565;
-    int cx = ex + gxo, cy = ey + gyo;
-    int x0 = mirror ? cx - pk->eye_x0_r : cx - pk->eye_x0_l;
+    const uint16_t *el = NULL;
+    const uint16_t *er = NULL;
 
     if (style == EYES_HAPPY) {
-        stamp565(pk->happy, pk->happy_n, ex - pk->happy_dx, ey - pk->happy_dy, dark, dark);
-        return;
-    }
-    if (style == EYES_X) {
-        stamp565(pk->xs, pk->xs_n, ex - pk->xs_dx, ey - pk->xs_dy, dark, dark);
-        return;
-    }
-    if (style == EYES_SPIRAL) {
-        const char *const *rows = pk->spiral[s_spiral_phase & 3];
-        if (!rows) rows = pk->spiral[0];
-        if (rows) {
-            stamp565(rows, pk->spiral_n, ex - pk->spiral_dx, ey - pk->spiral_dy, dark, dark);
-            return;
-        }
-        stamp565(pk->xs, pk->xs_n, ex - pk->xs_dx, ey - pk->xs_dy, dark, dark);
-        return;
-    }
-    int iris_l = pk->eye_iris_l ? pk->eye_iris_l : EYE_IRIS_L;
-    int iris_r = pk->eye_iris_r ? pk->eye_iris_r : EYE_IRIS_R;
-    if (openness < 0.3f) {
-        stamp_eye565(pk->shut, pk->shut_n, ex - (mirror ? pk->shut_dx_r : pk->shut_dx_l),
-                     ey + pk->shut_dy, false, mirror, iris_l, iris_r, dark, green);
-        return;
+        el = pk->eye_happy_l;
+        er = pk->eye_happy_r;
+    } else if (style == EYES_SPIRAL) {
+        int ph = s_spiral_phase & 3;
+        el = pk->eye_spiral_l[ph] ? pk->eye_spiral_l[ph] : pk->eye_spiral_l[0];
+        er = pk->eye_spiral_r[ph] ? pk->eye_spiral_r[ph] : pk->eye_spiral_r[0];
+    } else if (style == EYES_X) {
+        /* Main-line error state: spiral phase 0 held static (same swirl both eyes). */
+        el = pk->eye_spiral_l[0];
+        er = pk->eye_spiral_r[0];
+    } else if (open < 0.5f) {
+        el = pk->eye_shut_l;
+        er = pk->eye_shut_r;
+    } else if (style == EYES_WIDE) {
+        el = pk->eye_wide_l;
+        er = pk->eye_wide_r;
     }
 
-    const char *const *rows = style == EYES_WIDE ? pk->eyew : pk->eye;
-    int n = style == EYES_WIDE ? pk->eyew_n : pk->eye_n;
-    int top = cy - (style == EYES_WIDE ? pk->eye_top_w : pk->eye_top_n);
-    int skip = iround((1.0f - openness) * (n - 2));
-    const int band = pk->eye_band;
-    int first = band + skip;
-    if (first < n) {
-        stamp_eye565(rows + first, n - first, x0, top + first, skip != 0, mirror, iris_l, iris_r, dark, green);
+    if (el) {
+        blit_rect565(el, pk->eye_lx + ox, pk->eye_ly + oy, pk->eye_pw, pk->eye_ph, false);
     }
-    stamp_eye565(rows, band, x0, top + skip, false, mirror, iris_l, iris_r, dark, green);
+    if (er) {
+        blit_rect565(er, pk->eye_rx + ox, pk->eye_ry + oy, pk->eye_pw, pk->eye_ph, false);
+    }
 }
 
-static void draw_mouth565(const muse_pixel_artpack_t *pk, int x, int y, mouth_t m, float open)
+static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy,
+                                  mouth_t m, float open, float singing, float t)
 {
-    uint16_t mc = pk->mouth_rgb565;
-    uint16_t tc = pk->tongue_rgb565;
+    const uint16_t *ov = NULL;
     switch (m) {
+    case MOUTH_TINY:
+        return; /* verbatim base mouth */
     case MOUTH_SMILE:
-        stamp565(pk->m_smile, pk->m_smile_n, x - pk->m_smile_dx, y - pk->m_smile_dy, mc, mc);
+        ov = pk->mouth_smile_565;
+        break;
+    case MOUTH_GRIN:
+        ov = pk->mouth_grin_565;
         break;
     case MOUTH_O:
-        stamp565(pk->m_o, pk->m_o_n, x - pk->m_o_dx, y - pk->m_o_dy, mc, tc);
+        ov = pk->mouth_o_565;
         break;
     case MOUTH_HMM:
-        stamp565(pk->m_hmm, pk->m_hmm_n, x - pk->m_hmm_dx, y - pk->m_hmm_dy, mc, mc);
-        break;
-    case MOUTH_TALK: {
-        int h = 2 + iround(clampf(open, 0, 0.45f) * 8.0f);
-        int w = h > 3 ? 9 : 7;
-        for (int j = 0; j < h; j++) {
-            int inset = (j == 0 || j == h - 1) && h > 2 ? 1 : 0;
-            for (int i = inset; i < w - inset; i++) {
-                bool inner = (j > 0 && j < h - 1 && i > inset && i < w - inset - 1);
-                px565(x - w / 2 + i, y - h / 2 + j, inner ? tc : mc);
-            }
-        }
-        break;
-    }
-    case MOUTH_GRIN:
-        stamp565(pk->m_grin, pk->m_grin_n, x - pk->m_grin_dx, y - pk->m_grin_dy, mc, tc);
+        ov = pk->mouth_hmm_565;
         break;
     case MOUTH_FLAT:
-        stamp565(pk->m_flat, pk->m_flat_n, x - pk->m_flat_dx, y - pk->m_flat_dy, mc, mc);
+        ov = pk->mouth_flat_565;
         break;
-    case MOUTH_TINY:
-        stamp565(pk->m_tiny, pk->m_tiny_n, x - pk->m_tiny_dx, y - pk->m_tiny_dy, mc, mc);
-        break;
-    }
-}
-
-static uint16_t prop_colour565(char ch)
-{
-    switch (ch) {
-    case '#': return 0x0000; /* #000000 exact black outline */
-    case 'S': return 0xFF19; /* #ffe3cf exact Tema skin */
-    case 's': return 0xF635; /* #f4c6ae exact skin shade */
-    case 'C': return 0xDE78; /* #decec1 exact coat beige */
-    case 'D': return 0xBD53; /* #bcab98 exact coat shade */
-    case 'B': return 0x7CD3; /* #799999 exact hair/metal mid */
-    case 'b': return 0xAE38; /* #a9c4c2 metal highlight */
-    case '2': return 0x3A6A; /* #394c53 dark metal shade */
-    case 'W': return 0xFFFF; /* #ffffff white shine */
-    default:  return RGB565_TRANSPARENT;
-    }
-}
-
-static void draw_prop_stamp565(const char *const *rows, int n, int cx, int cy, bool mirror)
-{
-    for (int r = 0; r < n; r++) {
-        int len = (int)strlen(rows[r]);
-        int x0 = cx - len / 2;
-        int y0 = cy - n / 2;
-        for (int c = 0; c < len; c++) {
-            uint16_t col = prop_colour565(rows[r][mirror ? len - 1 - c : c]);
-            if (col != RGB565_TRANSPARENT) {
-                px565(x0 + c, y0 + r, col);
+    case MOUTH_TALK:
+        if (singing > 0.3f) {
+            /* Expressive vocal cycle between owner's o and grin mouths. */
+            float ph = open + 0.08f * sinf(t * 6.5f);
+            if (ph >= 0.24f) {
+                ov = pk->mouth_o_565;
+            } else if (ph >= 0.12f) {
+                ov = pk->mouth_grin_565;
+            } else {
+                ov = pk->mouth_smile_565;
+            }
+        } else {
+            if (open >= 0.27f) {
+                ov = pk->mouth_o_565;
+            } else if (open >= 0.17f) {
+                ov = pk->mouth_grin_565;
+            } else if (open >= 0.08f) {
+                ov = pk->mouth_smile_565;
+            } else {
+                return; /* MOUTH_TINY verbatim */
             }
         }
+        break;
+    }
+    if (ov) {
+        blit_rect565(ov, pk->mouth_px + ox, pk->mouth_py + oy, pk->mouth_pw, pk->mouth_ph, false);
     }
 }
 
@@ -2166,64 +2093,177 @@ static void draw_pack_props565(const muse_pixel_artpack_t *pk, int ox, int oy,
                                float singing, float speech_energy, bool working,
                                float sleepy, float dizzy, float fade)
 {
-    if (!pk->prop_hand) {
+    (void)level;
+    const uint16_t *hand = pk->prop_hand_565;
+    int hw = pk->prop_hand_w, hh = pk->prop_hand_h;
+    if (!hand) {
         return;
     }
-    int lx = 64 - pk->prop_hand_dx + ox;
-    int rx = 64 + pk->prop_hand_dx + ox;
-    int hy = pk->prop_hand_dy + oy;
-    const char *const *hand = pk->prop_hand;
-    const int hn = pk->prop_hand_n;
 
     if (mode == MUSE_MODE_OFF) {
         if (fade > 0.25f) {
-            draw_prop_stamp565(hand, hn, rx + iround(sinf(t * 5.0f) * 2.0f), hy - 6, true);
+            int wx = iround(sinf(t * 5.0f) * 2.0f);
+            blit_rect565(hand, pk->hand_face_rx + ox + wx, pk->hand_face_ry + oy - 4, hw, hh, true);
         }
         return;
     }
     if (dizzy > 0.0f || sleepy > 0.3f) {
         return;
     }
-    if (happy > 0.5f) {
-        float w = sinf(t * 14.0f) * 1.5f;
+    if (happy > 0.2f) {
+        float amp = happy > 0.6f ? 2.0f : 1.0f;
+        float w = sinf(t * 14.0f) * amp;
         int wx = iround(w), wy = iround(fabsf(w));
-        draw_prop_stamp565(hand, hn, lx + wx, hy - wy, false);
-        draw_prop_stamp565(hand, hn, rx - wx, hy - wy, true);
+        blit_rect565(hand, pk->hand_face_lx + ox + wx, pk->hand_face_ly + oy - wy, hw, hh, false);
+        blit_rect565(hand, pk->hand_face_rx + ox - wx, pk->hand_face_ry + oy - wy, hw, hh, true);
         return;
     }
     switch (mode) {
-    case MUSE_MODE_LISTENING:
-        draw_prop_stamp565(hand, hn, lx, hy + 6, false);
-        draw_prop_stamp565(hand, hn, rx, hy + 6, true);
+    case MUSE_MODE_LISTENING: {
+        int b = iround(sinf(t * 3.0f) * 1.0f);
+        blit_rect565(hand, pk->hand_face_lx + ox, pk->hand_face_ly + oy + 4 + b, hw, hh, false);
+        blit_rect565(hand, pk->hand_face_rx + ox, pk->hand_face_ry + oy + 4 + b, hw, hh, true);
         break;
+    }
     case MUSE_MODE_THINKING:
         if (working) {
             int b = iround(sinf(t * 11.0f) * 1.5f);
-            draw_prop_stamp565(hand, hn, lx + 16, hy + 34 + b, false);
-            draw_prop_stamp565(hand, hn, rx - 16, hy + 34 - b, true);
+            blit_rect565(hand, pk->hand_belly_lx + ox, pk->hand_belly_ly + oy + b, hw, hh, false);
+            blit_rect565(hand, pk->hand_belly_rx + ox, pk->hand_belly_ry + oy - b, hw, hh, true);
         } else {
-            draw_prop_stamp565(hand, hn, 64 + 18 + ox, 84 + oy, true);
+            int b = iround(sinf(t * 2.4f) * 0.8f);
+            blit_rect565(hand, pk->hand_chin_x + ox, pk->hand_chin_y + oy + b, hw, hh, true);
         }
         break;
     case MUSE_MODE_SPEAKING:
-        if (singing > 0.02f && pk->prop_mic) {
-            int mx = 64 + pk->prop_mic_dx + ox;
-            int my = pk->prop_mic_dy + oy + iround(sinf(t * 1.8f) * 0.45f * singing - level * 1.5f * singing);
-            draw_prop_stamp565(pk->prop_mic, pk->prop_mic_n, mx, my, false);
-            draw_prop_stamp565(hand, hn, lx + 14 + iround(sinf(t * 2.2f) * 3.0f * singing), hy + 32, false);
+        if (singing > 0.02f && pk->prop_mic_565) {
+            /* Mic at authoritative anchor (66, 83): bobs by {0, +1} px only
+             * so it stays at mouth height with zero pixels inside either eye rect. */
+            int mic_bob = sinf(t * 3.6f) > 0.0f ? 1 : 0;
+            blit_rect565(pk->prop_mic_565, pk->mic_ax + ox, pk->mic_ay + oy + mic_bob,
+                         pk->prop_mic_w, pk->prop_mic_h, false);
+            int sway_x = iround(sinf(t * 2.2f) * 2.0f * singing);
+            blit_rect565(hand, pk->hand_waist_lx + ox + sway_x, pk->hand_waist_ly + oy, hw, hh, false);
         } else {
             int b = iround(sinf(t * 9.0f) * 1.5f * speech_energy);
-            draw_prop_stamp565(hand, hn, lx + 16, hy + 30 + b, false);
-            draw_prop_stamp565(hand, hn, rx - 16, hy + 30 - b, true);
+            blit_rect565(hand, pk->hand_waist_lx + ox, pk->hand_waist_ly + oy + b, hw, hh, false);
+            blit_rect565(hand, pk->hand_waist_rx + ox, pk->hand_waist_ry + oy - b, hw, hh, true);
         }
         break;
     case MUSE_MODE_ERROR:
-        draw_prop_stamp565(hand, hn, lx, hy - 2, false);
-        draw_prop_stamp565(hand, hn, rx, hy - 2, true);
+        blit_rect565(hand, pk->hand_face_lx + ox, pk->hand_face_ly + oy - 2, hw, hh, false);
+        blit_rect565(hand, pk->hand_face_rx + ox, pk->hand_face_ry + oy - 2, hw, hh, true);
         break;
     default:
         break;
     }
+}
+
+/* Perimeter ambient twinkles for RGB565 idle/active states (drawn into s_fb
+ * and composited with skip_mask=true so they never touch the silhouette). */
+static void draw_idle_twinkles565(float t, float fade)
+{
+    static const int8_t PTS[6][2] = {
+        { 14, 24 }, { 112, 22 }, { 8, 52 }, { 119, 50 }, { 16, 108 }, { 111, 106 }
+    };
+    if (fade < 0.2f) {
+        return;
+    }
+    for (int i = 0; i < 6; i++) {
+        float tw = 0.5f + 0.5f * sinf(t * 3.1f + i * 1.15f);
+        draw_sparkle(PTS[i][0], PTS[i][1], tw * fade, (i & 1) != 0);
+    }
+}
+
+/* Singing equalizer bars + floating pixel eighth notes, strictly in the
+ * background/perimeter outside the character silhouette (skip_mask=true). */
+static void draw_singing_eq565(float t, float level, float singing)
+{
+    static const uint8_t BAR_X[10] = { 10, 13, 16, 19, 22, 104, 107, 110, 113, 116 };
+    static const char *const NOTE[] = {
+        "..##.",
+        "..#.#",
+        "..#..",
+        "..#..",
+        ".##..",
+        "###..",
+        ".##.."
+    };
+    float amp = clampf(0.45f + level * 0.65f, 0.35f, 1.0f) * singing;
+    int base_y = 99;
+    for (int i = 0; i < 10; i++) {
+        int band = i < 5 ? i : (9 - i);
+        float wave = 0.5f + 0.5f * sinf(t * (6.2f + band * 2.1f) + i * 1.45f);
+        int h = 6 + iround((0.25f + 0.75f * wave) * 22.0f * amp);
+        if (h > 28) h = 28;
+        int x = BAR_X[i];
+        for (int r = 0; r < h; r++) {
+            int y = base_y - r;
+            uint8_t col = r < 7 ? C_G3 : r < 14 ? C_G2 : r < 21 ? C_G1 : C_G0;
+            px(x, y, col);
+            px(x + 1, y, col);
+        }
+        /* Bright peak cap */
+        px(x, base_y - h, C_WHITE);
+        px(x + 1, base_y - h, C_WHITE);
+    }
+    /* Two floating eighth notes in upper-left and upper-right perimeter */
+    for (int i = 0; i < 2; i++) {
+        float ph = fracf(t * 0.55f + i * 0.5f);
+        int nx = i == 0 ? (15 + iround(sinf(ph * TAU) * 3.0f))
+                        : (106 + iround(cosf(ph * TAU) * 3.0f));
+        int ny = iround(30.0f - ph * 16.0f);
+        stamp(NOTE, 7, nx, ny, i == 0 ? C_ACC : C_G0, C_WHITE);
+    }
+}
+
+/* Orbiting dizzy stars above the crown (strictly outside silhouette). */
+static void draw_dizzy_stars565(float cx, float top_y, float t, float dizzy)
+{
+    if (dizzy < 0.3f) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        float a = t * 4.5f + i * (TAU / 3.0f);
+        int sx = iround(cx + cosf(a) * 36.0f);
+        int sy = iround(top_y + 7.0f + sinf(a) * 4.0f);
+        uint8_t col = i == 0 ? C_WHITE : (i == 1 ? C_G0 : C_ACC);
+        px(sx, sy, col);
+        px(sx - 1, sy, col);
+        px(sx + 1, sy, col);
+        px(sx, sy - 1, col);
+        px(sx, sy + 1, col);
+    }
+}
+
+/* Hearts placed in the open upper-left/right arc outside Tema's hair. */
+static void draw_hearts565(float cx, float top, float t, float amount)
+{
+    static const char *const HEART[] = { ".##...##.", "#oo######", "#########", "#########",
+                                         ".#######.", "..#####..", "...###...", "....#...." };
+    for (int i = 0; i < 2; i++) {
+        float ph = fracf(t * 0.9f + i * 0.5f);
+        if (ph > amount) {
+            continue;
+        }
+        int hx = iround(cx + (i ? 38 : -46) + sinf(ph * TAU + i) * 3);
+        int hy = iround(top + 12 - ph * 14);
+        stamp(HEART, 8, hx, hy, C_HEART, C_WHITE);
+    }
+}
+
+/* Crisp pixel crescent moon in upper-left background when sleepy. */
+static void draw_sleep_moon565(int x0, int y0)
+{
+    static const char *const MOON[] = {
+        "..###.",
+        ".##...",
+        "##....",
+        "##....",
+        ".##...",
+        "..###."
+    };
+    stamp(MOON, 6, x0, y0, C_G0, C_WHITE);
 }
 
 static void composite_fb_to_rgb565(bool skip_mask)
@@ -2824,7 +2864,11 @@ void muse_pixel_render(const muse_pose_t *p)
     if (s_use_rgb565) {
         /* Verbatim RGB565 path: background (already in s_fb) -> s_fb565,
          * verbatim character blitted at rigid integer offset (ox, oy), then
-         * matched part-swap eyes/mouth only when departing from neutral. */
+         * full-rect supplied part-swap overlays for non-neutral eyes/mouth,
+         * and silhouette-safe perimeter decorations (never covering the face). */
+        if (dizzy > 0.5f && pk->eye_spiral_l[0]) {
+            style = EYES_SPIRAL;
+        }
         for (int i = 0; i < W * H; i++) {
             s_fb565[i] = s_pal[s_fb[i]];
         }
@@ -2849,55 +2893,49 @@ void muse_pixel_render(const muse_pose_t *p)
             }
         }
 
-        int gxo = iround(gaze_x * 1.2f);
-        int gyo = iround(gaze_y * 1.0f);
-        if (style != EYES_NORMAL || open < 0.95f || gxo != 0 || gyo != 0) {
-            apply_eye_patch565(pk->eye_patch_l, pk->eye_lx + ox, pk->eye_ly + oy, pk->eye_pw, pk->eye_ph);
-            apply_eye_patch565(pk->eye_patch_r, pk->eye_rx + ox, pk->eye_ry + oy, pk->eye_pw, pk->eye_ph);
-            int elx_i = 64 - pk->eye_dx + ox;
-            int erx_i = 64 + pk->eye_dx + ox;
-            int ey_i = pk->eye_dy + oy;
-            draw_eye565(pk, elx_i, ey_i, open, style, gxo, gyo, -1);
-            draw_eye565(pk, erx_i, ey_i, open, style, gxo, gyo, 1);
-        }
+        draw_eyes_overlay565(pk, ox, oy, open, style);
+        draw_mouth_overlay565(pk, ox, oy, mouth, mouth_open, singing, t);
 
-        if (mouth != MOUTH_TINY) {
-            for (int r = 0; r < pk->mouth_ph; r++) {
-                for (int c = 0; c < pk->mouth_pw; c++) {
-                    px565(pk->mouth_px + ox + c, pk->mouth_py + oy + r, pk->skin_rgb565);
-                }
-            }
-            draw_mouth565(pk, 64 + pk->mouth_dx + ox, pk->mouth_dy + oy + 1, mouth, mouth_open);
-        }
-
-        /* Front sparkles only outside the character silhouette so neutral
-         * pixels inside the silhouette are never overwritten. */
-        memset(s_fb, 0xFF, sizeof(s_fb));
-        draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
-        composite_fb_to_rgb565(true);
-
-        /* Active state overlays (waves, keys, spinner, hearts, zzz, alert). */
+        /* Silhouette-safe foreground/perimeter decorations (skip_mask=true):
+         * sparkles, ambient idle twinkles, equalizer bars, music notes,
+         * sound waves, hearts, thought dots, spinner, dizzy stars, zzz/moon,
+         * alert — none of these ever touch a pixel inside Tema's silhouette
+         * or face. */
         memset(s_fb, 0xFF, sizeof(s_fb));
         float top565 = (float)(2 + oy);
-        if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
+        draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
+        draw_idle_twinkles565(t, fade);
+        if (mode == MUSE_MODE_SPEAKING && singing > 0.1f) {
+            draw_singing_eq565(t, level, singing);
+        } else if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
             draw_waves(64.0f + ox, (float)(pk->eye_dy + oy + 4), (float)pk->fig_a, level, t);
         }
         if (working) {
-            draw_keys(64.0f + ox, ay + 6.0f, t);
-            draw_spinner(64.0f + ox + 36, top565 + 8, t);
+            draw_spinner(64.0f + ox + 42, top565 + 10, t);
         } else if (mode == MUSE_MODE_THINKING) {
-            draw_thought_dots(64.0f + ox + 30, top565 + 6, t);
+            draw_thought_dots(64.0f + ox + 32, top565 + 14, t);
         }
         if (happy > 0) {
-            draw_hearts(64.0f + ox, top565 + 8.0f, t, happy);
+            draw_hearts565(64.0f + ox, top565 + 4.0f, t, happy);
+        }
+        if (dizzy > 0.3f) {
+            draw_dizzy_stars565(64.0f + ox, top565, t, dizzy);
         }
         if (sleepy > 0.3f) {
-            draw_zzz(64.0f + ox + 34, top565 + 6, t);
+            draw_zzz(64.0f + ox + 34, top565 + 12, t);
+            draw_sleep_moon565(14, 16);
         }
         if (mode == MUSE_MODE_ERROR) {
-            draw_alert(64 + ox + 40, (int)top565 + 2);
+            draw_alert(64 + ox + 44, (int)top565 + 4);
         }
-        composite_fb_to_rgb565(false);
+        composite_fb_to_rgb565(true);
+
+        /* Working keyboard sits at the bottom waist/belly (y~111), far below face. */
+        if (working) {
+            memset(s_fb, 0xFF, sizeof(s_fb));
+            draw_keys(64.0f + ox, ay + 6.0f, t);
+            composite_fb_to_rgb565(false);
+        }
 
         if (pk->flags & MUSE_PACK_F_PROPS) {
             draw_pack_props565(pk, ox, oy, mode, t, happy, level, singing, speech.energy,

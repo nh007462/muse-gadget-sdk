@@ -127,20 +127,45 @@ typedef struct {
     int16_t v_mic_x, v_mic_y;
     /* Verbatim RGB565 pack extension (MUSE_PACK_F_RGB565): exact RGB565
      * base pixels with rigid integer motion and matched part-swap overlays
-     * for non-neutral eyes/mouth. NULL/0 on all palette-indexed packs. */
-    const uint16_t *base_rgb565;    /* W*H RGB565 pixels; silhouette in .part */
-    const uint16_t *eye_patch_l;    /* eye_pw * eye_ph, 0xF81F = transparent */
-    const uint16_t *eye_patch_r;    /* eye_pw * eye_ph, 0xF81F = transparent */
-    uint8_t eye_lx, eye_ly;         /* left eye patch top-left (grid px) */
-    uint8_t eye_rx, eye_ry;         /* right eye patch top-left (grid px) */
-    uint8_t eye_pw, eye_ph;         /* eye patch width, height */
-    uint8_t mouth_px, mouth_py;     /* mouth patch top-left (grid px) */
-    uint8_t mouth_pw, mouth_ph;     /* mouth patch width, height */
-    uint16_t skin_rgb565;           /* exact skin RGB565 around mouth */
-    uint16_t mouth_rgb565;          /* exact mouth line RGB565 */
-    uint16_t tongue_rgb565;         /* tongue fill RGB565 */
-    uint16_t eye_dark_rgb565;       /* exact dark eye/lash RGB565 */
-    uint16_t eye_green_rgb565;      /* exact lower-iris green RGB565 */
+     * for non-neutral eyes/mouth/props. NULL/0 on all palette-indexed packs. */
+    const uint16_t *base_rgb565;       /* W*H RGB565 pixels; silhouette in .part */
+    const uint16_t *eye_patch_l;       /* legacy eye patch (unused when full overlays set) */
+    const uint16_t *eye_patch_r;
+    uint8_t eye_lx, eye_ly;            /* left eye rect top-left (grid px) */
+    uint8_t eye_rx, eye_ry;            /* right eye rect top-left (grid px) */
+    uint8_t eye_pw, eye_ph;            /* eye rect width, height */
+    const uint16_t *eye_shut_l;        /* eye_pw * eye_ph, 0xF81F = transparent */
+    const uint16_t *eye_shut_r;
+    const uint16_t *eye_happy_l;
+    const uint16_t *eye_happy_r;
+    const uint16_t *eye_wide_l;
+    const uint16_t *eye_wide_r;
+    const uint16_t *eye_spiral_l[4];   /* 4 phases, same swirl direction both eyes */
+    const uint16_t *eye_spiral_r[4];
+    uint8_t mouth_px, mouth_py;        /* mouth rect top-left (grid px) */
+    uint8_t mouth_pw, mouth_ph;        /* mouth rect width, height */
+    const uint16_t *mouth_smile_565;   /* mouth_pw * mouth_ph, 0xF81F = transparent */
+    const uint16_t *mouth_grin_565;
+    const uint16_t *mouth_o_565;
+    const uint16_t *mouth_hmm_565;
+    const uint16_t *mouth_flat_565;
+    const uint16_t *prop_hand_565;     /* prop_hand_w * prop_hand_h, 0xF81F = transparent */
+    uint8_t prop_hand_w, prop_hand_h;
+    const uint16_t *prop_mic_565;      /* prop_mic_w * prop_mic_h, 0xF81F = transparent */
+    uint8_t prop_mic_w, prop_mic_h;
+    uint8_t mic_ax, mic_ay;            /* mic top-left anchor (grid px) */
+    uint8_t hand_face_lx, hand_face_ly;
+    uint8_t hand_face_rx, hand_face_ry;
+    uint8_t hand_chin_x, hand_chin_y;
+    uint8_t hand_waist_lx, hand_waist_ly;
+    uint8_t hand_waist_rx, hand_waist_ry;
+    uint8_t hand_belly_lx, hand_belly_ly;
+    uint8_t hand_belly_rx, hand_belly_ry;
+    uint16_t skin_rgb565;              /* exact skin RGB565 around mouth */
+    uint16_t mouth_rgb565;             /* exact mouth line RGB565 */
+    uint16_t tongue_rgb565;            /* tongue fill RGB565 */
+    uint16_t eye_dark_rgb565;          /* exact dark eye/lash RGB565 */
+    uint16_t eye_green_rgb565;         /* exact lower-iris green RGB565 */
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
