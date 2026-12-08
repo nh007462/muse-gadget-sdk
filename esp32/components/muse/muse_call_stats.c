@@ -91,8 +91,17 @@ int muse_vstats_lines(muse_vstats_acc_t *a, const muse_vstats_sample_t *s, char 
             snprintf(shown, sizeof(shown), "%ux%u", (unsigned)s->shown_w, (unsigned)s->shown_h);
         }
         if (s->codec || coded[0] || shown[0]) {
-            snprintf(lines[n++], MUSE_VSTATS_COLS, "%s%s%s%s%s", s->codec ? s->codec : "",
-                     s->codec && (coded[0] || shown[0]) ? " " : "", coded, coded[0] && shown[0] ? ">" : "", shown);
+            /* Assemble with strlcat, not snprintf: the combined line
+               can exceed the column width and clips by design, and at
+               -Os GCC proves that and fails the build with
+               -Werror=format-truncation. strlcat clips identically. */
+            lines[n][0] = '\0';
+            if (s->codec) strlcat(lines[n], s->codec, MUSE_VSTATS_COLS);
+            if (s->codec && (coded[0] || shown[0])) strlcat(lines[n], " ", MUSE_VSTATS_COLS);
+            strlcat(lines[n], coded, MUSE_VSTATS_COLS);
+            if (coded[0] && shown[0]) strlcat(lines[n], ">", MUSE_VSTATS_COLS);
+            strlcat(lines[n], shown, MUSE_VSTATS_COLS);
+            n++;
         }
         /* kb/s and fps over the last second: only from two samples of one stream */
         const muse_vstats_sample_t *p = &a->prev;
