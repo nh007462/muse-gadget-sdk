@@ -70,6 +70,11 @@ CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
 # Speaker volume until one is saved in Settings.
 CONFIG_MUSE_DEFAULT_VOLUME=50
 
+# Avatar sync is the Kconfig dependency of the avatar animations
+# below (without it, MUSE_AVATAR_ANIMATIONS is silently dropped).
+# The PC production build had it on; it was never committed.
+CONFIG_MUSE_AVATAR_SYNC=y
+
 # Video decode and avatar animations: muse_extra.c references the video
 # decoder (muse_vdec_*) and the avatar animation pack mount
 # (muse_avatar_files_mount), whose provider sources only compile with
