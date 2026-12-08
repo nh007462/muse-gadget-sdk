@@ -172,6 +172,8 @@ static uint16_t s_pal_dim[C_COUNT];
 
 static uint8_t s_fb[W * H];
 static uint8_t s_mask[W * H];
+static uint16_t s_fb565[W * H];
+static bool s_use_rgb565;
 
 static const uint8_t BAYER4[4][4] = {
     { 0, 8, 2, 10 },
@@ -312,11 +314,32 @@ static inline uint8_t get_mask(int x, int y)
     return 0;
 }
 
+static inline void px565(int x, int y, uint16_t c)
+{
+    if ((unsigned)x < W && (unsigned)y < H) {
+        s_fb565[y * W + x] = c;
+    }
+}
+
+static inline uint16_t dim565(uint16_t c)
+{
+    if (c == s_pal[C_BG]) {
+        return c;
+    }
+    uint32_t r = (((c >> 11) & 31) * 184) >> 8;
+    uint32_t g = (((c >> 5) & 63) * 184) >> 8;
+    uint32_t b = ((c & 31) * 184) >> 8;
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
 /* Upstream fast path (muse_pixel.h): the current cell's palette-resolved,
  * undimmed RGB565. The singing renderer keeps its own palette (s_pal) and
  * cell store (get_px), so the stock implementation applies verbatim. */
 uint16_t muse_pixel_cell_rgb565(int x, int y)
 {
+    if (s_use_rgb565) {
+        return ((unsigned)x < W && (unsigned)y < H) ? s_fb565[y * W + x] : s_pal[C_BG];
+    }
     return s_pal[get_px(x, y)];
 }
 
@@ -840,7 +863,7 @@ static const muse_pixel_artpack_t s_builtin_pack = {
 /* The generated header's set as a pack: the legacy single-pack form,
  * used when no aggregator is compiled in (the aggregator carries its own
  * copy of this descriptor as MUSE_ART_LEGACY). The name is the header's
- * ART_PACK_NAME when it carries one, else "Tema". Geometry comes from
+ * ART_PACK_NAME when it carries one, else "TemaOld". Geometry comes from
  * the header's ART_* constants on geometry headers, else the authored
  * 128-grid literals. */
 #if defined(MUSE_PIXEL_HAVE_ART) && !defined(MUSE_PIXEL_HAVE_ARTPACKS)
@@ -1685,6 +1708,30 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int 
     const uint8_t *xmap = &s_map[x0];
     const uint16_t *prev = NULL;
     uint8_t prev_m = 0;
+    if (s_use_rgb565) {
+        for (int y = y0; y <= y1; y++, dst += stride_px) {
+            uint8_t m = s_map[y];
+            if (prev && m == prev_m) {
+                memcpy(dst, prev, n * sizeof(uint16_t));
+                continue;
+            }
+            const uint16_t *row = &s_fb565[(m & 0x7f) * W];
+            if (m & 0x80) {
+                for (int i = 0; i < n; i++) {
+                    dst[i] = dim565(row[xmap[i] & 0x7f]);
+                }
+            } else {
+                for (int i = 0; i < n; i++) {
+                    uint8_t xm = xmap[i];
+                    uint16_t c = row[xm & 0x7f];
+                    dst[i] = (xm & 0x80) ? dim565(c) : c;
+                }
+            }
+            prev = dst;
+            prev_m = m;
+        }
+        return;
+    }
     for (int y = y0; y <= y1; y++, dst += stride_px) {
         uint8_t m = s_map[y];
         if (prev && m == prev_m) {
@@ -1930,6 +1977,262 @@ static void draw_pack_props(const muse_pixel_artpack_t *pk, const avatar_t *j,
         break;
     default:
         break;
+    }
+}
+
+/* ==== Verbatim RGB565 pack renderer (MUSE_PACK_F_RGB565) ====
+ * Renders packs carrying an exact RGB565 base bitmap without palette
+ * quantization, procedural outline repaint, or squash/stretch distortion.
+ * In neutral rest pose the silhouette matches the source artwork verbatim;
+ * animation is achieved via rigid integer translation, part-swap overlays
+ * for non-neutral eyes/mouth, and palette-matched foreground props. */
+#define RGB565_TRANSPARENT 0xF81F
+
+static void stamp565(const char *const *rows, int nrows, int x0, int y0, uint16_t fill, uint16_t alt)
+{
+    for (int r = 0; r < nrows; r++) {
+        for (int c = 0; rows[r][c]; c++) {
+            char ch = rows[r][c];
+            if (ch == '#') {
+                px565(x0 + c, y0 + r, fill);
+            } else if (ch == 'o') {
+                px565(x0 + c, y0 + r, alt);
+            }
+        }
+    }
+}
+
+static void stamp_eye565(const char *const *rows, int nrows, int x0, int y0, bool lid, bool mirror,
+                         int iris_l, int iris_r, uint16_t dark, uint16_t green)
+{
+    for (int r = 0; r < nrows; r++) {
+        int len = (int)strlen(rows[r]);
+        for (int c = 0; c < len; c++) {
+            char ch = rows[r][mirror ? len - 1 - c : c];
+            if (ch == 'o' && mirror) {
+                ch = '#';
+            }
+            if (ch == '#') {
+                px565(x0 + c, y0 + r, dark);
+            } else if (ch == 'g') {
+                px565(x0 + c, y0 + r, green);
+            } else if (ch == 'o') {
+                px565(x0 + c, y0 + r, lid ? dark : 0xFFFF);
+            }
+        }
+        if (mirror && !lid) {
+            for (int c = 0; c < len; c++) {
+                if (rows[r][c] == 'o') {
+                    px565(x0 + (len - 1 - iris_r) + (c - iris_l), y0 + r, 0xFFFF);
+                }
+            }
+        }
+    }
+}
+
+static void apply_eye_patch565(const uint16_t *patch, int x0, int y0, int pw, int ph)
+{
+    if (!patch) {
+        return;
+    }
+    for (int r = 0; r < ph; r++) {
+        for (int c = 0; c < pw; c++) {
+            uint16_t v = patch[r * pw + c];
+            if (v != RGB565_TRANSPARENT) {
+                px565(x0 + c, y0 + r, v);
+            }
+        }
+    }
+}
+
+static void draw_eye565(const muse_pixel_artpack_t *pk, int ex, int ey, float openness,
+                        eye_style_t style, int gxo, int gyo, int side)
+{
+    bool mirror = side > 0;
+    uint16_t dark = pk->eye_dark_rgb565;
+    uint16_t green = pk->eye_green_rgb565;
+    int cx = ex + gxo, cy = ey + gyo;
+    int x0 = mirror ? cx - pk->eye_x0_r : cx - pk->eye_x0_l;
+
+    if (style == EYES_HAPPY) {
+        stamp565(pk->happy, pk->happy_n, ex - pk->happy_dx, ey - pk->happy_dy, dark, dark);
+        return;
+    }
+    if (style == EYES_X) {
+        stamp565(pk->xs, pk->xs_n, ex - pk->xs_dx, ey - pk->xs_dy, dark, dark);
+        return;
+    }
+    if (style == EYES_SPIRAL) {
+        const char *const *rows = pk->spiral[s_spiral_phase & 3];
+        if (!rows) rows = pk->spiral[0];
+        if (rows) {
+            stamp565(rows, pk->spiral_n, ex - pk->spiral_dx, ey - pk->spiral_dy, dark, dark);
+            return;
+        }
+        stamp565(pk->xs, pk->xs_n, ex - pk->xs_dx, ey - pk->xs_dy, dark, dark);
+        return;
+    }
+    int iris_l = pk->eye_iris_l ? pk->eye_iris_l : EYE_IRIS_L;
+    int iris_r = pk->eye_iris_r ? pk->eye_iris_r : EYE_IRIS_R;
+    if (openness < 0.3f) {
+        stamp_eye565(pk->shut, pk->shut_n, ex - (mirror ? pk->shut_dx_r : pk->shut_dx_l),
+                     ey + pk->shut_dy, false, mirror, iris_l, iris_r, dark, green);
+        return;
+    }
+
+    const char *const *rows = style == EYES_WIDE ? pk->eyew : pk->eye;
+    int n = style == EYES_WIDE ? pk->eyew_n : pk->eye_n;
+    int top = cy - (style == EYES_WIDE ? pk->eye_top_w : pk->eye_top_n);
+    int skip = iround((1.0f - openness) * (n - 2));
+    const int band = pk->eye_band;
+    int first = band + skip;
+    if (first < n) {
+        stamp_eye565(rows + first, n - first, x0, top + first, skip != 0, mirror, iris_l, iris_r, dark, green);
+    }
+    stamp_eye565(rows, band, x0, top + skip, false, mirror, iris_l, iris_r, dark, green);
+}
+
+static void draw_mouth565(const muse_pixel_artpack_t *pk, int x, int y, mouth_t m, float open)
+{
+    uint16_t mc = pk->mouth_rgb565;
+    uint16_t tc = pk->tongue_rgb565;
+    switch (m) {
+    case MOUTH_SMILE:
+        stamp565(pk->m_smile, pk->m_smile_n, x - pk->m_smile_dx, y - pk->m_smile_dy, mc, mc);
+        break;
+    case MOUTH_O:
+        stamp565(pk->m_o, pk->m_o_n, x - pk->m_o_dx, y - pk->m_o_dy, mc, tc);
+        break;
+    case MOUTH_HMM:
+        stamp565(pk->m_hmm, pk->m_hmm_n, x - pk->m_hmm_dx, y - pk->m_hmm_dy, mc, mc);
+        break;
+    case MOUTH_TALK: {
+        int h = 2 + iround(clampf(open, 0, 0.45f) * 8.0f);
+        int w = h > 3 ? 9 : 7;
+        for (int j = 0; j < h; j++) {
+            int inset = (j == 0 || j == h - 1) && h > 2 ? 1 : 0;
+            for (int i = inset; i < w - inset; i++) {
+                bool inner = (j > 0 && j < h - 1 && i > inset && i < w - inset - 1);
+                px565(x - w / 2 + i, y - h / 2 + j, inner ? tc : mc);
+            }
+        }
+        break;
+    }
+    case MOUTH_GRIN:
+        stamp565(pk->m_grin, pk->m_grin_n, x - pk->m_grin_dx, y - pk->m_grin_dy, mc, tc);
+        break;
+    case MOUTH_FLAT:
+        stamp565(pk->m_flat, pk->m_flat_n, x - pk->m_flat_dx, y - pk->m_flat_dy, mc, mc);
+        break;
+    case MOUTH_TINY:
+        stamp565(pk->m_tiny, pk->m_tiny_n, x - pk->m_tiny_dx, y - pk->m_tiny_dy, mc, mc);
+        break;
+    }
+}
+
+static uint16_t prop_colour565(char ch)
+{
+    switch (ch) {
+    case '#': return 0x0000; /* #000000 exact black outline */
+    case 'S': return 0xFF19; /* #ffe3cf exact Tema skin */
+    case 's': return 0xF635; /* #f4c6ae exact skin shade */
+    case 'C': return 0xDE78; /* #decec1 exact coat beige */
+    case 'D': return 0xBD53; /* #bcab98 exact coat shade */
+    case 'B': return 0x7CD3; /* #799999 exact hair/metal mid */
+    case 'b': return 0xAE38; /* #a9c4c2 metal highlight */
+    case '2': return 0x3A6A; /* #394c53 dark metal shade */
+    case 'W': return 0xFFFF; /* #ffffff white shine */
+    default:  return RGB565_TRANSPARENT;
+    }
+}
+
+static void draw_prop_stamp565(const char *const *rows, int n, int cx, int cy, bool mirror)
+{
+    for (int r = 0; r < n; r++) {
+        int len = (int)strlen(rows[r]);
+        int x0 = cx - len / 2;
+        int y0 = cy - n / 2;
+        for (int c = 0; c < len; c++) {
+            uint16_t col = prop_colour565(rows[r][mirror ? len - 1 - c : c]);
+            if (col != RGB565_TRANSPARENT) {
+                px565(x0 + c, y0 + r, col);
+            }
+        }
+    }
+}
+
+static void draw_pack_props565(const muse_pixel_artpack_t *pk, int ox, int oy,
+                               muse_mode_t mode, float t, float happy, float level,
+                               float singing, float speech_energy, bool working,
+                               float sleepy, float dizzy, float fade)
+{
+    if (!pk->prop_hand) {
+        return;
+    }
+    int lx = 64 - pk->prop_hand_dx + ox;
+    int rx = 64 + pk->prop_hand_dx + ox;
+    int hy = pk->prop_hand_dy + oy;
+    const char *const *hand = pk->prop_hand;
+    const int hn = pk->prop_hand_n;
+
+    if (mode == MUSE_MODE_OFF) {
+        if (fade > 0.25f) {
+            draw_prop_stamp565(hand, hn, rx + iround(sinf(t * 5.0f) * 2.0f), hy - 6, true);
+        }
+        return;
+    }
+    if (dizzy > 0.0f || sleepy > 0.3f) {
+        return;
+    }
+    if (happy > 0.5f) {
+        float w = sinf(t * 14.0f) * 1.5f;
+        int wx = iround(w), wy = iround(fabsf(w));
+        draw_prop_stamp565(hand, hn, lx + wx, hy - wy, false);
+        draw_prop_stamp565(hand, hn, rx - wx, hy - wy, true);
+        return;
+    }
+    switch (mode) {
+    case MUSE_MODE_LISTENING:
+        draw_prop_stamp565(hand, hn, lx, hy + 6, false);
+        draw_prop_stamp565(hand, hn, rx, hy + 6, true);
+        break;
+    case MUSE_MODE_THINKING:
+        if (working) {
+            int b = iround(sinf(t * 11.0f) * 1.5f);
+            draw_prop_stamp565(hand, hn, lx + 16, hy + 34 + b, false);
+            draw_prop_stamp565(hand, hn, rx - 16, hy + 34 - b, true);
+        } else {
+            draw_prop_stamp565(hand, hn, 64 + 18 + ox, 84 + oy, true);
+        }
+        break;
+    case MUSE_MODE_SPEAKING:
+        if (singing > 0.02f && pk->prop_mic) {
+            int mx = 64 + pk->prop_mic_dx + ox;
+            int my = pk->prop_mic_dy + oy + iround(sinf(t * 1.8f) * 0.45f * singing - level * 1.5f * singing);
+            draw_prop_stamp565(pk->prop_mic, pk->prop_mic_n, mx, my, false);
+            draw_prop_stamp565(hand, hn, lx + 14 + iround(sinf(t * 2.2f) * 3.0f * singing), hy + 32, false);
+        } else {
+            int b = iround(sinf(t * 9.0f) * 1.5f * speech_energy);
+            draw_prop_stamp565(hand, hn, lx + 16, hy + 30 + b, false);
+            draw_prop_stamp565(hand, hn, rx - 16, hy + 30 - b, true);
+        }
+        break;
+    case MUSE_MODE_ERROR:
+        draw_prop_stamp565(hand, hn, lx, hy - 2, false);
+        draw_prop_stamp565(hand, hn, rx, hy - 2, true);
+        break;
+    default:
+        break;
+    }
+}
+
+static void composite_fb_to_rgb565(bool skip_mask)
+{
+    for (int i = 0; i < W * H; i++) {
+        uint8_t c = s_fb[i];
+        if (c != 0xFF && (!skip_mask || s_mask[i] == M_NONE)) {
+            s_fb565[i] = s_pal[c];
+        }
     }
 }
 
@@ -2275,6 +2578,7 @@ void muse_pixel_render(const muse_pose_t *p)
      * below is the shared constant it replaces, so frames are unchanged. */
     const muse_pixel_artpack_t *pk = cur_pack();
     bool geo = (pk->flags & MUSE_PACK_F_GEO) != 0;
+    s_use_rgb565 = (pk->flags & MUSE_PACK_F_RGB565) && pk->base_rgb565 != NULL;
 
     avatar_t j;
     j.cx = 64.0f + tilt * 3.0f;
@@ -2442,7 +2746,9 @@ void muse_pixel_render(const muse_pose_t *p)
     memcpy(previous_arms, arms, sizeof(arms));
     previous_mode = mode;
     previous_t = p->t;
-    draw_avatar(&j, arms);
+    if (!s_use_rgb565) {
+        draw_avatar(&j, arms);
+    }
 
     /* ---- face ---- */
     eye_style_t style = EYES_NORMAL;
@@ -2515,6 +2821,91 @@ void muse_pixel_render(const muse_pose_t *p)
         gaze_x = clampf(gaze_x + sinf(t * 5.0f) * dizzy, -1, 1);
         gaze_y = clampf(gaze_y + cosf(t * 5.0f) * 0.7f * dizzy, -1, 1);
     }
+    if (s_use_rgb565) {
+        /* Verbatim RGB565 path: background (already in s_fb) -> s_fb565,
+         * verbatim character blitted at rigid integer offset (ox, oy), then
+         * matched part-swap eyes/mouth only when departing from neutral. */
+        for (int i = 0; i < W * H; i++) {
+            s_fb565[i] = s_pal[s_fb[i]];
+        }
+        int ox = iround(lean * 0.5f + tilt * 3.0f);
+        int oy = iround(bob * 0.35f - hop);
+        if (ox < -6) ox = -6;
+        if (ox > 6) ox = 6;
+        if (oy < -2) oy = -2;
+        if (oy > 2) oy = 2;
+
+        memset(s_mask, 0, sizeof(s_mask));
+        for (int y = 0; y < H; y++) {
+            int dy = y + oy;
+            if ((unsigned)dy >= H) continue;
+            for (int x = 0; x < W; x++) {
+                uint8_t part = pk->part[y * W + x];
+                if (part == M_NONE) continue;
+                int dx = x + ox;
+                if ((unsigned)dx >= W) continue;
+                s_mask[dy * W + dx] = part;
+                s_fb565[dy * W + dx] = pk->base_rgb565[y * W + x];
+            }
+        }
+
+        int gxo = iround(gaze_x * 1.2f);
+        int gyo = iround(gaze_y * 1.0f);
+        if (style != EYES_NORMAL || open < 0.95f || gxo != 0 || gyo != 0) {
+            apply_eye_patch565(pk->eye_patch_l, pk->eye_lx + ox, pk->eye_ly + oy, pk->eye_pw, pk->eye_ph);
+            apply_eye_patch565(pk->eye_patch_r, pk->eye_rx + ox, pk->eye_ry + oy, pk->eye_pw, pk->eye_ph);
+            int elx_i = 64 - pk->eye_dx + ox;
+            int erx_i = 64 + pk->eye_dx + ox;
+            int ey_i = pk->eye_dy + oy;
+            draw_eye565(pk, elx_i, ey_i, open, style, gxo, gyo, -1);
+            draw_eye565(pk, erx_i, ey_i, open, style, gxo, gyo, 1);
+        }
+
+        if (mouth != MOUTH_TINY) {
+            for (int r = 0; r < pk->mouth_ph; r++) {
+                for (int c = 0; c < pk->mouth_pw; c++) {
+                    px565(pk->mouth_px + ox + c, pk->mouth_py + oy + r, pk->skin_rgb565);
+                }
+            }
+            draw_mouth565(pk, 64 + pk->mouth_dx + ox, pk->mouth_dy + oy + 1, mouth, mouth_open);
+        }
+
+        /* Front sparkles only outside the character silhouette so neutral
+         * pixels inside the silhouette are never overwritten. */
+        memset(s_fb, 0xFF, sizeof(s_fb));
+        draw_sparkles(p, j.cx, j.cy, true, spk_speed, spk_count);
+        composite_fb_to_rgb565(true);
+
+        /* Active state overlays (waves, keys, spinner, hearts, zzz, alert). */
+        memset(s_fb, 0xFF, sizeof(s_fb));
+        float top565 = (float)(2 + oy);
+        if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_SPEAKING) {
+            draw_waves(64.0f + ox, (float)(pk->eye_dy + oy + 4), (float)pk->fig_a, level, t);
+        }
+        if (working) {
+            draw_keys(64.0f + ox, ay + 6.0f, t);
+            draw_spinner(64.0f + ox + 36, top565 + 8, t);
+        } else if (mode == MUSE_MODE_THINKING) {
+            draw_thought_dots(64.0f + ox + 30, top565 + 6, t);
+        }
+        if (happy > 0) {
+            draw_hearts(64.0f + ox, top565 + 8.0f, t, happy);
+        }
+        if (sleepy > 0.3f) {
+            draw_zzz(64.0f + ox + 34, top565 + 6, t);
+        }
+        if (mode == MUSE_MODE_ERROR) {
+            draw_alert(64 + ox + 40, (int)top565 + 2);
+        }
+        composite_fb_to_rgb565(false);
+
+        if (pk->flags & MUSE_PACK_F_PROPS) {
+            draw_pack_props565(pk, ox, oy, mode, t, happy, level, singing, speech.energy,
+                               working, sleepy, dizzy, fade);
+        }
+        return;
+    }
+
     /* Feature anchors: the active pack's when it carries its own
      * geometry, else the shared constants (pk / geo were resolved with
      * the figure setup above). */

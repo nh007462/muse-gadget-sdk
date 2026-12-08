@@ -125,6 +125,22 @@ typedef struct {
     int16_t v_hand_waist_l_x, v_hand_waist_l_y, v_hand_waist_r_x, v_hand_waist_r_y;
     int16_t v_hand_belly_l_x, v_hand_belly_l_y, v_hand_belly_r_x, v_hand_belly_r_y;
     int16_t v_mic_x, v_mic_y;
+    /* Verbatim RGB565 pack extension (MUSE_PACK_F_RGB565): exact RGB565
+     * base pixels with rigid integer motion and matched part-swap overlays
+     * for non-neutral eyes/mouth. NULL/0 on all palette-indexed packs. */
+    const uint16_t *base_rgb565;    /* W*H RGB565 pixels; silhouette in .part */
+    const uint16_t *eye_patch_l;    /* eye_pw * eye_ph, 0xF81F = transparent */
+    const uint16_t *eye_patch_r;    /* eye_pw * eye_ph, 0xF81F = transparent */
+    uint8_t eye_lx, eye_ly;         /* left eye patch top-left (grid px) */
+    uint8_t eye_rx, eye_ry;         /* right eye patch top-left (grid px) */
+    uint8_t eye_pw, eye_ph;         /* eye patch width, height */
+    uint8_t mouth_px, mouth_py;     /* mouth patch top-left (grid px) */
+    uint8_t mouth_pw, mouth_ph;     /* mouth patch width, height */
+    uint16_t skin_rgb565;           /* exact skin RGB565 around mouth */
+    uint16_t mouth_rgb565;          /* exact mouth line RGB565 */
+    uint16_t tongue_rgb565;         /* tongue fill RGB565 */
+    uint16_t eye_dark_rgb565;       /* exact dark eye/lash RGB565 */
+    uint16_t eye_green_rgb565;      /* exact lower-iris green RGB565 */
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
@@ -143,6 +159,8 @@ typedef struct {
                                      * no deformation, no procedural layers, no
                                      * outline pass, no state glyphs (Tema v4,
                                      * SPEC section 8) */
+#define MUSE_PACK_F_RGB565    0x80  /* verbatim RGB565 base bitmap (base_rgb565) with
+                                     * rigid integer motion and part-swap animation */
 
 /* The procedural avatar's name in the picker and in the saved setting. */
 #define MUSE_PIXEL_ARTPACK_BUILTIN_NAME "Built-in"

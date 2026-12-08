@@ -15,9 +15,11 @@
 #include "muse_pixel_art.h"
 #include "muse_pixel_art_test.h"
 #include "muse_pixel_art_chibi.h"
+#include "muse_pixel_art_tema.h"
 
 /* The generated header's set as a pack. The name is the header's
- * ART_PACK_NAME when it carries one, else "Tema". Geometry comes from
+ * ART_PACK_NAME when it carries one, else "TemaOld" (renamed from "Tema"
+ * so the new faithful full-body pack can take "Tema"). Geometry comes from
  * the header's ART_* constants on geometry headers, else the authored
  * 128-grid literals. (The renderer keeps the same descriptor as
  * s_legacy_pack for builds without this aggregator.) */
@@ -75,5 +77,6 @@ static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_LEGACY,
     &MUSE_ART_TEST,
     &MUSE_ART_CHIBI,
+    &MUSE_ART_TEMA,
 };
 #define MUSE_ARTPACKS_COUNT ((int)(sizeof(MUSE_ARTPACKS) / sizeof(MUSE_ARTPACKS[0])))
