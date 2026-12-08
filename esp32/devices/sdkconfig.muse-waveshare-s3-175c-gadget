@@ -69,3 +69,14 @@ CONFIG_MUSE_BOOTGUARD=y
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
 # Speaker volume until one is saved in Settings.
 CONFIG_MUSE_DEFAULT_VOLUME=50
+
+# Video decode and avatar animations: muse_extra.c references the video
+# decoder (muse_vdec_*) and the avatar animation pack mount
+# (muse_avatar_files_mount), whose provider sources only compile with
+# these on. The production build on the PC had them in its local
+# sdkconfig; they were never committed, so CI links failed with
+# undefined references. The pack path must stay empty: a non-empty
+# path makes the build fail with a CMake FATAL_ERROR.
+CONFIG_MUSE_VIDEO=y
+CONFIG_MUSE_AVATAR_ANIMATIONS=y
+CONFIG_MUSE_AVATAR_ANIMATIONS_PACK=""
