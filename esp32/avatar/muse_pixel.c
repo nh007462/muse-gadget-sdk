@@ -964,6 +964,17 @@ int muse_pixel_artpack_active(void)
     return s_active_idx;
 }
 
+bool muse_pixel_artpack_framing(int *px, int *y)
+{
+    const muse_pixel_artpack_t *pk = cur_pack();
+    if (!pk || !pk->frame_px) {
+        return false;
+    }
+    *px = pk->frame_px;
+    *y = pk->frame_y;
+    return true;
+}
+
 const char *muse_pixel_artpack_active_name(void)
 {
     artpack_resolve();

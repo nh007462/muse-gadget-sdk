@@ -7,14 +7,15 @@
  * present the renderer is the Built-in avatar alone.
  *
  * This build carries two packs: the generated Tema art (the legacy
- * header, described here as MUSE_ART_LEGACY) and the verification-only
- * test pack (muse_pixel_art_test.h - test data, not product art).
+ * header, described here as MUSE_ART_LEGACY, "TemaOld") and the
+ * faithful full-body Tema pack (muse_pixel_art_tema.h, "Tema").
+ * The verification-only test pack was removed at the producer's
+ * order (round 12, SPEC section 15), as was the superseded
+ * main-line full-body pack.
  */
 #pragma once
 
 #include "muse_pixel_art.h"
-#include "muse_pixel_art_test.h"
-#include "muse_pixel_art_chibi.h"
 #include "muse_pixel_art_tema.h"
 
 /* The generated header's set as a pack. The name is the header's
@@ -75,8 +76,6 @@ static const muse_pixel_artpack_t MUSE_ART_LEGACY = {
 
 static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_LEGACY,
-    &MUSE_ART_TEST,
-    &MUSE_ART_CHIBI,
     &MUSE_ART_TEMA,
 };
 #define MUSE_ARTPACKS_COUNT ((int)(sizeof(MUSE_ARTPACKS) / sizeof(MUSE_ARTPACKS[0])))

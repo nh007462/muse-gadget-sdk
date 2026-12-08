@@ -3556,6 +3556,13 @@ __attribute__((weak)) bool muse_pixel_artpack_select_name(const char *name)
     return name && !strcmp(name, MUSE_PIXEL_ARTPACK_BUILTIN_NAME);
 }
 
+__attribute__((weak)) bool muse_pixel_artpack_framing(int *px, int *y)
+{
+    (void)px;
+    (void)y;
+    return false;
+}
+
 #if CONFIG_MUSE_SMALL_FULL_REPLY
 /* While Muse thinks or answers, the caption takes the screen and Muse steps
  * aside; otherwise it's the usual two-line band over the bottom of the face. */
@@ -3999,6 +4006,25 @@ static void frame_tick_body(void)
         const char *art = muse_settings_pixel_art();
         if (art[0]) {
             muse_pixel_artpack_select_name(art);
+        }
+    }
+    /* Full-frame packs (round 12): a pack whose art fills the whole
+     * grid carries its own canvas framing (see the descriptor);
+     * follow the active pack so the figure is never cropped by the
+     * face layout. The reply layouts keep their own framing while
+     * they are up (s_answer >= 0), and the tick after one ends
+     * restores the pack's. */
+    static int s_framed_pack = -2;
+    if (s_answer < 0) {
+        int active = muse_pixel_artpack_active();
+        if (active != s_framed_pack) {
+            int px, y;
+            if (muse_pixel_artpack_framing(&px, &y)) {
+                move_muse(px, y);
+            } else if (s_framed_pack != -2) {
+                move_muse(s_canvas_px, s_big_y);
+            }
+            s_framed_pack = active;
         }
     }
 #if CONFIG_MUSE_PIXEL_AVATAR

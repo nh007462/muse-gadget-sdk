@@ -166,6 +166,14 @@ typedef struct {
     uint16_t tongue_rgb565;            /* tongue fill RGB565 */
     uint16_t eye_dark_rgb565;          /* exact dark eye/lash RGB565 */
     uint16_t eye_green_rgb565;         /* exact lower-iris green RGB565 */
+    /* Full-frame canvas framing (round 12, SPEC section 15): a pack
+     * whose art fills the whole grid (a full-body figure rather than
+     * a face) carries the canvas size and centre offset (from the
+     * panel centre) the UI must use while it is active, so the whole
+     * figure stays inside the round panel. frame_px == 0 on every
+     * face pack keeps the UI's face layout. */
+    int16_t frame_px;
+    int16_t frame_y;
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
@@ -196,5 +204,6 @@ int         muse_pixel_artpack_active(void);           /* active pack index, -1 
 const char *muse_pixel_artpack_active_name(void);      /* pack name, or "Built-in" */
 bool        muse_pixel_artpack_select(int index);      /* -1 selects Built-in */
 bool        muse_pixel_artpack_select_name(const char *name);
+bool        muse_pixel_artpack_framing(int *px, int *y);  /* active pack's canvas framing, when it carries one */
 
 #endif

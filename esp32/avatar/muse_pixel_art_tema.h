@@ -105,6 +105,7 @@ static const muse_pixel_artpack_t MUSE_ART_TEMA = {
     .tongue_rgb565 = 0xEB4F,
     .eye_dark_rgb565 = 0x0000,
     .eye_green_rgb565 = 0xD712,
+    .frame_px = 384, .frame_y = 0,
 };
 
 #endif
