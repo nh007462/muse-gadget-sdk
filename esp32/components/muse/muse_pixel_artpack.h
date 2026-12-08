@@ -28,6 +28,12 @@ typedef struct {
     const char *const *shut;   uint8_t shut_n;
     const char *const *happy;  uint8_t happy_n;
     const char *const *xs;     uint8_t xs_n;
+    /* Dizzy (shake) spiral eyes: four phase tables (0/90/180/270
+     * degrees) of spiral_n rows each at the eye_open footprint,
+     * drawn unmirrored in C_IRIS at both eyes. All four NULL when
+     * the pack carries none; the renderer then keeps the X eyes
+     * for the dizzy state. */
+    const char *const *spiral[4]; uint8_t spiral_n;
     const char *const *cheek;  uint8_t cheek_n; uint8_t cheek_w;
     const char *const *m_smile; uint8_t m_smile_n;
     const char *const *m_o;     uint8_t m_o_n;
@@ -42,6 +48,7 @@ typedef struct {
     int8_t eye_band;               /* lash rows at the top of each eye bitmap */
     int8_t happy_dx, happy_dy;
     int8_t xs_dx, xs_dy;
+    int8_t spiral_dx, spiral_dy;
     int8_t shut_dx_l, shut_dx_r, shut_dy;  /* shut top = ey + shut_dy */
     int8_t m_smile_dx, m_smile_dy;
     int8_t m_o_dx, m_o_dy;

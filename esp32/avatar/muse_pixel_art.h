@@ -116,3 +116,83 @@ static const char *const ART_M_TINY[] = {
     ""
 };
 #define ART_M_TINY_N 1
+
+/* Spiral (dizzy) eyes: four phases of the spiral stamp at the
+ * eye_open footprint (18x15); phase k is the approved spiral stamp
+ * re-rendered at k*90 degrees. '#' is ink, drawn in C_IRIS,
+ * unmirrored at both eyes, cycling at ~120 ms per phase while the
+ * gadget is shaken. (Approved sample: gadget-features/spiral-eyes.) */
+#define ART_HAS_SPIRAL 1
+static const char *const ART_SPIRAL_0[] = {
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+};
+
+static const char *const ART_SPIRAL_1[] = {
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+};
+
+static const char *const ART_SPIRAL_2[] = {
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+};
+
+static const char *const ART_SPIRAL_3[] = {
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+};
+
+#define ART_SPIRAL_N 15

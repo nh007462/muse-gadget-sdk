@@ -859,6 +859,10 @@ static const muse_pixel_artpack_t s_legacy_pack = {
     .eye = ART_EYE, .eye_n = ART_EYE_N, .eyew = ART_EYEW, .eyew_n = ART_EYEW_N,
     .shut = ART_SHUT, .shut_n = ART_SHUT_N, .happy = ART_HAPPY, .happy_n = ART_HAPPY_N,
     .xs = ART_XS, .xs_n = ART_XS_N, .cheek = ART_CHEEK, .cheek_n = ART_CHEEK_N,
+#ifdef ART_HAS_SPIRAL
+    .spiral = { ART_SPIRAL_0, ART_SPIRAL_1, ART_SPIRAL_2, ART_SPIRAL_3 },
+    .spiral_n = ART_SPIRAL_N,
+#endif
     .cheek_w = LG(ART_CHEEK_W, 7),
     .m_smile = ART_M_SMILE, .m_smile_n = ART_M_SMILE_N,
     .m_o = ART_M_O, .m_o_n = ART_M_O_N,
@@ -871,6 +875,9 @@ static const muse_pixel_artpack_t s_legacy_pack = {
     .eye_band = LG(ART_EYE_BAND, 5),
     .happy_dx = LG(ART_HAPPY_DX, 5), .happy_dy = LG(ART_HAPPY_DY, 1),
     .xs_dx = LG(ART_XS_DX, 3), .xs_dy = LG(ART_XS_DY, 3),
+#ifdef ART_HAS_SPIRAL
+    .spiral_dx = LG(ART_SPIRAL_DX, 9), .spiral_dy = LG(ART_SPIRAL_DY, 7),
+#endif
     .shut_dx_l = LG(ART_SHUT_DX_L, 8), .shut_dx_r = LG(ART_SHUT_DX_R, 7),
     .shut_dy = LG(ART_SHUT_DY, 1),
     .m_smile_dx = LG(ART_M_SMILE_DX, 2), .m_smile_dy = LG(ART_M_SMILE_DY, 1),
@@ -1293,6 +1300,7 @@ typedef enum {
     EYES_WIDE,
     EYES_HAPPY,
     EYES_X,
+    EYES_SPIRAL,
 } eye_style_t;
 
 /* Eye bitmaps use '#' for black (iris and lash), 'g' for the pale green
@@ -1330,6 +1338,13 @@ static void stamp_eye(const char *const *rows, int nrows, int x0, int y0, bool l
     }
 }
 
+/* Spiral-eye animation for the dizzy state: the renderer latches
+ * the start of each dizzy spell (s_dizzy_since), so the phase is a
+ * pure function of the elapsed dizzy time - one quarter turn
+ * every ~120 ms. */
+static float s_dizzy_since = -1.0f;   /* pose time the spell began; <0: none */
+static int s_spiral_phase;            /* phase of the frame being drawn */
+
 /* Tema's eyes, sampled from her artwork at grid size: nearly round, a thick
  * upper lash that slants down toward the nose and hooks down at the outer
  * corner (the sharp, deadpan look), black above with one shine at the
@@ -1347,6 +1362,20 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
         return;
     }
     if (style == EYES_X) {
+        stamp(pk->xs, pk->xs_n, iround(ex) - pk->xs_dx, iround(ey) - pk->xs_dy, C_IRIS, C_IRIS);
+        return;
+    }
+    if (style == EYES_SPIRAL) {
+        /* The approved spiral: same chirality at both eyes (the
+         * stamp is not mirrored), placed on the eye centre like
+         * the X. A pack whose later phases are missing reuses
+         * phase 0; with no spiral at all this falls back to X. */
+        const char *const *rows = pk->spiral[s_spiral_phase & 3];
+        if (!rows) rows = pk->spiral[0];
+        if (rows) {
+            stamp(rows, pk->spiral_n, iround(ex) - pk->spiral_dx, iround(ey) - pk->spiral_dy, C_IRIS, C_IRIS);
+            return;
+        }
         stamp(pk->xs, pk->xs_n, iround(ex) - pk->xs_dx, iround(ey) - pk->xs_dy, C_IRIS, C_IRIS);
         return;
     }
@@ -1811,6 +1840,14 @@ void muse_pixel_render(const muse_pose_t *p)
     s_sing_lvl += (clampf(p->level, 0, 1) - s_sing_lvl) * clampf(dt * 5.0f, 0, 1);
     float level = p->level;
     float t = p->t;
+    /* Latch the dizzy spell's start so the spiral phase is a pure
+     * function of the elapsed dizzy time. */
+    if (dizzy > 0.5f) {
+        if (s_dizzy_since < 0) s_dizzy_since = t;
+    } else {
+        s_dizzy_since = -1.0f;
+    }
+    s_spiral_phase = s_dizzy_since >= 0 ? (int)((t - s_dizzy_since) / 0.12f) % 4 : 0;
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
     muse_speaking_update(&speech, mode == MUSE_MODE_SPEAKING, dt, p->mode_t, level);
 
@@ -2106,7 +2143,9 @@ void muse_pixel_render(const muse_pose_t *p)
         if (weak > 0.4f && happy <= 0.2f) mouth = MOUTH_FLAT;
     }
     if (dizzy > 0.5f) {
-        style = EYES_X;                          /* >< eyes while shaken */
+        /* Shaken: spiral eyes when the active pack carries them,
+         * otherwise the >< eyes. */
+        style = cur_pack()->spiral[0] ? EYES_SPIRAL : EYES_X;
     }
 
     float gaze_x = s_eyes.gx;

@@ -36,6 +36,10 @@ static const muse_pixel_artpack_t MUSE_ART_LEGACY = {
     .eye = ART_EYE, .eye_n = ART_EYE_N, .eyew = ART_EYEW, .eyew_n = ART_EYEW_N,
     .shut = ART_SHUT, .shut_n = ART_SHUT_N, .happy = ART_HAPPY, .happy_n = ART_HAPPY_N,
     .xs = ART_XS, .xs_n = ART_XS_N, .cheek = ART_CHEEK, .cheek_n = ART_CHEEK_N,
+#ifdef ART_HAS_SPIRAL
+    .spiral = { ART_SPIRAL_0, ART_SPIRAL_1, ART_SPIRAL_2, ART_SPIRAL_3 },
+    .spiral_n = ART_SPIRAL_N,
+#endif
     .cheek_w = LG(ART_CHEEK_W, 7),
     .m_smile = ART_M_SMILE, .m_smile_n = ART_M_SMILE_N,
     .m_o = ART_M_O, .m_o_n = ART_M_O_N,
@@ -48,6 +52,9 @@ static const muse_pixel_artpack_t MUSE_ART_LEGACY = {
     .eye_band = LG(ART_EYE_BAND, 5),
     .happy_dx = LG(ART_HAPPY_DX, 5), .happy_dy = LG(ART_HAPPY_DY, 1),
     .xs_dx = LG(ART_XS_DX, 3), .xs_dy = LG(ART_XS_DY, 3),
+#ifdef ART_HAS_SPIRAL
+    .spiral_dx = LG(ART_SPIRAL_DX, 9), .spiral_dy = LG(ART_SPIRAL_DY, 7),
+#endif
     .shut_dx_l = LG(ART_SHUT_DX_L, 8), .shut_dx_r = LG(ART_SHUT_DX_R, 7),
     .shut_dy = LG(ART_SHUT_DY, 1),
     .m_smile_dx = LG(ART_M_SMILE_DX, 2), .m_smile_dy = LG(ART_M_SMILE_DY, 1),
