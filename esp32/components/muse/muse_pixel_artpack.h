@@ -56,7 +56,33 @@ typedef struct {
     int8_t m_grin_dx, m_grin_dy;
     int8_t m_flat_dx, m_flat_dy;
     int8_t m_tiny_dx, m_tiny_dy;
+    /* Per-pack figure geometry and procedural-layer switches
+     * (extension, 2026-12-08). flags == 0 — the value in every pack
+     * authored before this extension — means all fields below are
+     * ignored and the renderer uses its shared constants, so existing
+     * packs render bit-identically. A pack whose art does not fit the
+     * shared face chassis (e.g. a full-body composition drawn at its
+     * own scale) sets MUSE_PACK_F_GEO and carries its own figure
+     * metrics and feature anchors, in figure units like the shared
+     * constants they replace. */
+    uint8_t flags;
+    int16_t fig_h;          /* figure height (shared: 98) */
+    int16_t foot;           /* soles row at rest (shared: 112) */
+    int16_t fig_a;          /* figure half width (shared: 38) */
+    int16_t eye_dx, eye_dy;         /* eye centres (shared: 11.6, 53) */
+    int16_t mouth_dx, mouth_dy;     /* mouth centre (shared: 0.4, 62.6) */
+    int16_t brow_dy;                /* brow line (shared: 43) */
+    int16_t blush_dx, blush_dy;     /* cheek centres (shared: 16.8, 61.4) */
+    int16_t eye_iris_l, eye_iris_r; /* shine columns of the eye bitmaps
+                                     * for the mirror repositioning in
+                                     * stamp_eye (0 = shared 5 / 15) */
 } muse_pixel_artpack_t;
+
+/* muse_pixel_artpack_t.flags bits. */
+#define MUSE_PACK_F_GEO      0x01   /* the geometry fields above are authoritative */
+#define MUSE_PACK_F_NO_ARMS  0x02   /* no procedural arms (or held mic) over the art */
+#define MUSE_PACK_F_NO_BROWS 0x04   /* no procedural brow lines (brows are in the art) */
+#define MUSE_PACK_F_NO_BLUSH 0x08   /* no dithered blush pass (blush is in the art) */
 
 /* The procedural avatar's name in the picker and in the saved setting. */
 #define MUSE_PIXEL_ARTPACK_BUILTIN_NAME "Built-in"

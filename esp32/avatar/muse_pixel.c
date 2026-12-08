@@ -584,15 +584,16 @@ typedef struct {
     float top;         /* top of the hair */
     float cy;          /* centre of the hair mass */
     float a;           /* hair half width */
+    float fig_h;       /* figure height (FIG_H, or the active pack's) */
 } avatar_t;
 
 /* Figure units -> grid. The soles stay planted; lean and bob grow toward
  * the top of the head. */
 static void avatar_xf(const avatar_t *j, float dx, float dy, float *ox, float *oy)
 {
-    float w = clampf((FIG_H - dy) / FIG_H, 0, 1);
+    float w = clampf((j->fig_h - dy) / j->fig_h, 0, 1);
     *ox = j->cx + dx * j->sx + j->lean * w;
-    *oy = j->foot + (dy - FIG_H) * j->sy + j->bob * w - j->hop;
+    *oy = j->foot + (dy - j->fig_h) * j->sy + j->bob * w - j->hop;
 }
 
 /* Scanline fill (even-odd, pixel centres) of a traced outline into the part mask. */
@@ -986,25 +987,29 @@ bool muse_pixel_artpack_select_name(const char *name)
 #if defined(MUSE_PIXEL_HAVE_ART) || defined(MUSE_PIXEL_HAVE_ARTPACKS)
 static void art_sample_pos(const avatar_t *j, int x, int y, int *col, int *row)
 {
-    float z = (y + 0.5f + j->hop - j->foot) / j->sy + FIG_H;   /* dy + (bob/sy) * w(dy) */
+    float z = (y + 0.5f + j->hop - j->foot) / j->sy + j->fig_h;   /* dy + (bob/sy) * w(dy) */
     float bs = j->bob / j->sy;
     float dy;
-    if (z >= FIG_H) {
+    if (z >= j->fig_h) {
         dy = z;                    /* w = 0 below the soles */
     } else if (z <= bs) {
         dy = z - bs;               /* w = 1 above the crown */
     } else {
-        dy = (z - bs) / (1.0f - bs / FIG_H);
+        dy = (z - bs) / (1.0f - bs / j->fig_h);
     }
-    float w = clampf((FIG_H - dy) / FIG_H, 0, 1);
+    float w = clampf((j->fig_h - dy) / j->fig_h, 0, 1);
     float dx = (x + 0.5f - j->cx - j->lean * w) / j->sx;
 #ifdef MUSE_PIXEL_ART_GEOMETRY
-    *col = (int)floorf(ART_CX + dx * ART_PX_PER_UNIT);
-    *row = (int)floorf(ART_TOP + dy * ART_PX_PER_UNIT);
-#else
-    *col = (int)floorf(64.0f + dx);
-    *row = (int)floorf(14.0f + dy);
+    /* The legacy header's grid mapping, unless the active pack carries
+     * its own geometry (then the pack mapping below wins). */
+    if (!(s_active && (s_active->flags & MUSE_PACK_F_GEO))) {
+        *col = (int)floorf(ART_CX + dx * ART_PX_PER_UNIT);
+        *row = (int)floorf(ART_TOP + dy * ART_PX_PER_UNIT);
+        return;
+    }
 #endif
+    *col = (int)floorf(64.0f + dx);
+    *row = (int)floorf(j->foot - j->fig_h + dy);
 }
 
 static void draw_avatar_art(const avatar_t *j, const limb_t arms[2])
@@ -1047,28 +1052,32 @@ static void draw_avatar_art(const avatar_t *j, const limb_t arms[2])
         }
     }
 
-    /* Arms sit in front of everything: jacket sleeves (as draw_avatar). */
-    for (int y = y0; y <= y1; y++) {
-        int32_t fy = y * ONE + ONE / 2;
-        for (int x = x0; x <= x1; x++) {
-            int32_t fx = x * ONE + ONE / 2;
-            int32_t lx, ly;
-            for (int a = 0; a < 2; a++) {
-                if (in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
-                    s_mask[y * W + x] = M_ARM;
-                    /* The +v end of the ellipse is the hand: a jacket sleeve,
-                     * a cuff, and a round skin-coloured tip like the plush. */
-                    uint8_t c;
-                    if (ly > QF(0.46f)) {
-                        c = (a ? lx : -lx) > QF(0.35f) ? C_SKIND : C_SKIN;
-                    } else if (ly > QF(0.28f)) {
-                        c = C_COATD;
-                    } else {
-                        int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
-                        c = coat(nx, (ly * QF(0.8f)) >> Q, x, y);
+    /* Arms sit in front of everything: jacket sleeves (as draw_avatar).
+     * A pack whose art is a complete composition (MUSE_PACK_F_NO_ARMS)
+     * skips them: the sleeves and hands are part of its picture. */
+    if (!(s_active->flags & MUSE_PACK_F_NO_ARMS)) {
+        for (int y = y0; y <= y1; y++) {
+            int32_t fy = y * ONE + ONE / 2;
+            for (int x = x0; x <= x1; x++) {
+                int32_t fx = x * ONE + ONE / 2;
+                int32_t lx, ly;
+                for (int a = 0; a < 2; a++) {
+                    if (in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
+                        s_mask[y * W + x] = M_ARM;
+                        /* The +v end of the ellipse is the hand: a jacket sleeve,
+                         * a cuff, and a round skin-coloured tip like the plush. */
+                        uint8_t c;
+                        if (ly > QF(0.46f)) {
+                            c = (a ? lx : -lx) > QF(0.35f) ? C_SKIND : C_SKIN;
+                        } else if (ly > QF(0.28f)) {
+                            c = C_COATD;
+                        } else {
+                            int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
+                            c = coat(nx, (ly * QF(0.8f)) >> Q, x, y);
+                        }
+                        px(x, y, c);
+                        break;
                     }
-                    px(x, y, c);
-                    break;
                 }
             }
         }
@@ -1158,7 +1167,7 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2])
         float yc = y + 0.5f;
         int32_t ny = QF(clampf((yc - j->cy) / hair_hb, -1, 1));
         /* Figure-space y of this row (the head's bob is small enough to ignore here). */
-        int32_t dyl = QF((yc - j->foot + j->hop) / j->sy + FIG_H);
+        int32_t dyl = QF((yc - j->foot + j->hop) / j->sy + j->fig_h);
         int32_t fy = y * ONE + ONE / 2;
         for (int x = x0; x <= x1; x++) {
             int32_t fx = x * ONE + ONE / 2;
@@ -1310,8 +1319,11 @@ typedef enum {
 #define EYE_IRIS_R 15
 
 /* When mirrored for the other eye the shine is not mirrored: both shines
- * sit at the upper right, lit from the same side as in the artwork. */
-static void stamp_eye(const char *const *rows, int nrows, int x0, int y0, bool lid, bool mirror)
+ * sit at the upper right, lit from the same side as in the artwork.
+ * iris_l / iris_r are the shine's columns in the bitmap (the pack's, or
+ * EYE_IRIS_L / EYE_IRIS_R for the shared tables). */
+static void stamp_eye(const char *const *rows, int nrows, int x0, int y0, bool lid, bool mirror,
+                      int iris_l, int iris_r)
 {
     for (int r = 0; r < nrows; r++) {
         int len = (int)strlen(rows[r]);
@@ -1331,7 +1343,7 @@ static void stamp_eye(const char *const *rows, int nrows, int x0, int y0, bool l
         if (mirror && !lid) {
             for (int c = 0; c < len; c++) {
                 if (rows[r][c] == 'o') {
-                    px(x0 + (len - 1 - EYE_IRIS_R) + (c - EYE_IRIS_L), y0 + r, C_SHINE);
+                    px(x0 + (len - 1 - iris_r) + (c - iris_l), y0 + r, C_SHINE);
                 }
             }
         }
@@ -1379,8 +1391,10 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
         stamp(pk->xs, pk->xs_n, iround(ex) - pk->xs_dx, iround(ey) - pk->xs_dy, C_IRIS, C_IRIS);
         return;
     }
+    int iris_l = pk->eye_iris_l ? pk->eye_iris_l : EYE_IRIS_L;
+    int iris_r = pk->eye_iris_r ? pk->eye_iris_r : EYE_IRIS_R;
     if (openness < 0.3f) {
-        stamp_eye(pk->shut, pk->shut_n, iround(ex) - (mirror ? pk->shut_dx_r : pk->shut_dx_l), iround(ey) + pk->shut_dy, false, mirror);
+        stamp_eye(pk->shut, pk->shut_n, iround(ex) - (mirror ? pk->shut_dx_r : pk->shut_dx_l), iround(ey) + pk->shut_dy, false, mirror, iris_l, iris_r);
         return;
     }
 
@@ -1396,9 +1410,9 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
     const int band = pk->eye_band;   /* lash rows at the top of each bitmap */
     int first = band + skip;         /* first iris row below the lid */
     if (first < n) {
-        stamp_eye(rows + first, n - first, x0, top + first, skip != 0, mirror);
+        stamp_eye(rows + first, n - first, x0, top + first, skip != 0, mirror, iris_l, iris_r);
     }
-    stamp_eye(rows, band, x0, top + skip, false, mirror);
+    stamp_eye(rows, band, x0, top + skip, false, mirror, iris_l, iris_r);
 }
 
 static void draw_blush(int x, int y, float strength)
@@ -1917,20 +1931,27 @@ void muse_pixel_render(const muse_pose_t *p)
         bob += speech.nod * 1.6f;
     }
 
+    /* The active pack may carry its own figure geometry (MUSE_PACK_F_GEO);
+     * with any other pack — and for the Built-in avatar — every value
+     * below is the shared constant it replaces, so frames are unchanged. */
+    const muse_pixel_artpack_t *pk = cur_pack();
+    bool geo = (pk->flags & MUSE_PACK_F_GEO) != 0;
+
     avatar_t j;
     j.cx = 64.0f + tilt * 3.0f;
-    j.foot = 112.0f;
+    j.foot = geo ? pk->foot : 112.0f;
+    j.fig_h = geo ? pk->fig_h : FIG_H;
     j.sx = (1 + breathe) * (2.0f - squash) + level * 0.04f;
     j.sy = (1 - breathe) * squash;
     j.lean = lean;
     j.bob = bob;
     j.hop = hop;
-    j.top = j.foot - FIG_H * j.sy + bob - hop;
+    j.top = j.foot - j.fig_h * j.sy + bob - hop;
     j.cy = j.top + 40.0f * j.sy;
-    j.a = FIG_HAIR_A * j.sx;
+    j.a = (geo ? pk->fig_a : FIG_HAIR_A) * j.sx;
 
     float face_x, face_y;   /* the face's anchor, for rings and waves */
-    avatar_xf(&j, 0, 52.0f, &face_x, &face_y);
+    avatar_xf(&j, 0, geo ? pk->eye_dy - 1.0f : 52.0f, &face_x, &face_y);
 
     /* ---- background layers ---- */
     float aura_r = 56.0f + level * 8.0f + sinf(t * 1.5f) * 2.0f;
@@ -2155,44 +2176,55 @@ void muse_pixel_render(const muse_pose_t *p)
         gaze_x = clampf(gaze_x + sinf(t * 5.0f) * dizzy, -1, 1);
         gaze_y = clampf(gaze_y + cosf(t * 5.0f) * 0.7f * dizzy, -1, 1);
     }
+    /* Feature anchors: the active pack's when it carries its own
+     * geometry, else the shared constants (pk / geo were resolved with
+     * the figure setup above). */
+    float eye_dx = geo ? pk->eye_dx : EYE_DX;
+    float eye_dy = geo ? pk->eye_dy : EYE_DY;
     float elx, ely, erx, ery;
-    avatar_xf(&j, -EYE_DX, EYE_DY, &elx, &ely);
-    avatar_xf(&j, EYE_DX, EYE_DY, &erx, &ery);
+    avatar_xf(&j, -eye_dx, eye_dy, &elx, &ely);
+    avatar_xf(&j, eye_dx, eye_dy, &erx, &ery);
     draw_eye(elx, ely, open, style, gaze_x, gaze_y, -1);
     draw_eye(erx, ery, open, style, gaze_x, gaze_y, 1);
 
-    /* Thin brows, rising a touch toward the outer ends. */
-    float blx, bly, brx, bry;
-    avatar_xf(&j, -EYE_DX - 1.0f, BROW_DY, &blx, &bly);
-    avatar_xf(&j, EYE_DX + 1.0f, BROW_DY, &brx, &bry);
-    int ldy = 0, rdy = 0, raise = 0;
-    if (working || mode == MUSE_MODE_LISTENING) {
-        raise = -2;   /* brows up a touch */
-    } else if (mode == MUSE_MODE_THINKING) {
-        ldy = 1;
-        rdy = -2;
-    } else if (mode == MUSE_MODE_SPEAKING) {
-        raise = -iround(speech.brow * 3);
-    } else if (mode == MUSE_MODE_ERROR) {
-        ldy = 1;
-        rdy = 1;
-    }
-    for (int k = -5; k <= 5; k++) {
-        /* Thin and long, a touch lower toward the nose (her sharp look). */
-        int lo = k >= 3 ? 1 : 0, ro = k <= -3 ? 1 : 0;
-        px(iround(blx) + k, iround(bly) + raise + ldy + lo, C_BROW);
-        px(iround(brx) + k, iround(bry) + raise + rdy + ro, C_BROW);
+    /* Thin brows, rising a touch toward the outer ends. A pack whose
+     * art already carries its brows (MUSE_PACK_F_NO_BROWS) skips the
+     * procedural lines. */
+    if (!(pk->flags & MUSE_PACK_F_NO_BROWS)) {
+        float blx, bly, brx, bry;
+        avatar_xf(&j, -eye_dx - 1.0f, geo ? pk->brow_dy : BROW_DY, &blx, &bly);
+        avatar_xf(&j, eye_dx + 1.0f, geo ? pk->brow_dy : BROW_DY, &brx, &bry);
+        int ldy = 0, rdy = 0, raise = 0;
+        if (working || mode == MUSE_MODE_LISTENING) {
+            raise = -2;   /* brows up a touch */
+        } else if (mode == MUSE_MODE_THINKING) {
+            ldy = 1;
+            rdy = -2;
+        } else if (mode == MUSE_MODE_SPEAKING) {
+            raise = -iround(speech.brow * 3);
+        } else if (mode == MUSE_MODE_ERROR) {
+            ldy = 1;
+            rdy = 1;
+        }
+        for (int k = -5; k <= 5; k++) {
+            /* Thin and long, a touch lower toward the nose (her sharp look). */
+            int lo = k >= 3 ? 1 : 0, ro = k <= -3 ? 1 : 0;
+            px(iround(blx) + k, iround(bly) + raise + ldy + lo, C_BROW);
+            px(iround(brx) + k, iround(bry) + raise + rdy + ro, C_BROW);
+        }
     }
 
-    float blush = 0.45f + happy * 0.45f + (mode == MUSE_MODE_SPEAKING ? 0.15f : 0.0f);
-    float bx, by;
-    avatar_xf(&j, -BLUSH_DX, BLUSH_DY, &bx, &by);
-    draw_blush(iround(bx), iround(by) - 2, blush);
-    avatar_xf(&j, BLUSH_DX, BLUSH_DY, &bx, &by);
-    draw_blush(iround(bx), iround(by) - 2, blush);
+    if (!(pk->flags & MUSE_PACK_F_NO_BLUSH)) {
+        float blush = 0.45f + happy * 0.45f + (mode == MUSE_MODE_SPEAKING ? 0.15f : 0.0f);
+        float bx, by;
+        avatar_xf(&j, -(geo ? pk->blush_dx : BLUSH_DX), geo ? pk->blush_dy : BLUSH_DY, &bx, &by);
+        draw_blush(iround(bx), iround(by) - 2, blush);
+        avatar_xf(&j, geo ? pk->blush_dx : BLUSH_DX, geo ? pk->blush_dy : BLUSH_DY, &bx, &by);
+        draw_blush(iround(bx), iround(by) - 2, blush);
+    }
 
     float mx, my;
-    avatar_xf(&j, MOUTH_DX, MOUTH_DY, &mx, &my);
+    avatar_xf(&j, geo ? pk->mouth_dx : MOUTH_DX, geo ? pk->mouth_dy : MOUTH_DY, &mx, &my);
     draw_mouth(iround(mx), iround(my), mouth, mouth_open);
 
     /* ---- foreground ---- */
@@ -2217,7 +2249,7 @@ void muse_pixel_render(const muse_pose_t *p)
     if (mode == MUSE_MODE_ERROR) {
         draw_alert(iround(j.cx + 40), iround(top + 2));
     }
-    if (singing > 0.02f) {
+    if (singing > 0.02f && !(pk->flags & MUSE_PACK_F_NO_ARMS)) {
         draw_mic(&j, &arms[1], singing, sinf(t * 1.8f) * 0.45f * singing);
     }
 }
