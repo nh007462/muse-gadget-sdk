@@ -2072,14 +2072,22 @@ static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy
         break;
     case MOUTH_TALK:
         if (singing > 0.3f) {
-            /* Expressive vocal cycle between owner's o and grin mouths. */
-            float ph = open + 0.08f * sinf(t * 6.5f);
-            if (ph >= 0.24f) {
+            /* Round 13 (SPEC 16.3): pakupaku - a lively open/close
+             * alternation between his o mouth (open) and the
+             * verbatim tiny mouth (closed) at ~2.4 Hz, with his
+             * smile at the transitions. The voice openness biases
+             * the cycle phase, so loud passages sit open a little
+             * longer. (The old envelope-only cycle sat on the o
+             * mouth almost permanently at a steady level: 119 of
+             * 120 harness frames.) */
+            float ph = t * 2.4f + open * 0.30f;
+            float frac = ph - floorf(ph);
+            if (frac < 0.52f) {
                 ov = pk->mouth_o_565;
-            } else if (ph >= 0.12f) {
-                ov = pk->mouth_grin_565;
-            } else {
+            } else if (frac < 0.64f) {
                 ov = pk->mouth_smile_565;
+            } else {
+                return; /* closed: verbatim tiny mouth */
             }
         } else {
             if (open >= 0.27f) {
@@ -2887,7 +2895,13 @@ void muse_pixel_render(const muse_pose_t *p)
         int oy = iround(bob * 0.35f - hop);
         if (ox < -6) ox = -6;
         if (ox > 6) ox = 6;
-        if (oy < -2) oy = -2;
+        /* Round 13 (SPEC 16.3): the -2 floor strangled the happy
+         * hop on this path (hop reaches 6 after the shared doubling,
+         * so the lift saturated at 2 cells and read as weak next to
+         * the shared path's whole-figure hop). The lift may now use
+         * the full hop; nothing else drives oy below -1 (bob * 0.35
+         * stays within [-0.7, +0.7] in every mode). */
+        if (oy < -6) oy = -6;
         if (oy > 2) oy = 2;
 
         memset(s_mask, 0, sizeof(s_mask));

@@ -4017,11 +4017,21 @@ static void frame_tick_body(void)
     static int s_framed_pack = -2;
     if (s_answer < 0) {
         int active = muse_pixel_artpack_active();
-        if (active != s_framed_pack) {
-            int px, y;
-            if (muse_pixel_artpack_framing(&px, &y)) {
+        int px, y;
+        if (muse_pixel_artpack_framing(&px, &y)) {
+            /* Round 13: re-apply whenever the canvas target is not
+             * the pack's framing. Ending a reply layout restores the
+             * default face framing (set_answer), which used to leave
+             * a full-frame pack mis-framed until the pack changed or
+             * the device rebooted - the head-out photo was exactly
+             * that state. */
+            if (active != s_framed_pack || s_to_px != px ||
+                s_to_y != y) {
                 move_muse(px, y);
-            } else if (s_framed_pack != -2) {
+                s_framed_pack = active;
+            }
+        } else if (active != s_framed_pack) {
+            if (s_framed_pack != -2) {
                 move_muse(s_canvas_px, s_big_y);
             }
             s_framed_pack = active;
