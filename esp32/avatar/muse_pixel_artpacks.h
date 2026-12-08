@@ -14,6 +14,7 @@
 
 #include "muse_pixel_art.h"
 #include "muse_pixel_art_test.h"
+#include "muse_pixel_art_chibi.h"
 
 /* The generated header's set as a pack. The name is the header's
  * ART_PACK_NAME when it carries one, else "Tema". Geometry comes from
@@ -69,5 +70,6 @@ static const muse_pixel_artpack_t MUSE_ART_LEGACY = {
 static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_LEGACY,
     &MUSE_ART_TEST,
+    &MUSE_ART_CHIBI,
 };
 #define MUSE_ARTPACKS_COUNT ((int)(sizeof(MUSE_ARTPACKS) / sizeof(MUSE_ARTPACKS[0])))
