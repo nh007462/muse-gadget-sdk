@@ -409,15 +409,64 @@ static void draw_aura(float cx, float cy, float radius, float strength)
     int32_t cx16 = (int32_t)(cx * 16), r2 = (int32_t)(radius * radius * 256);
     int32_t to_idx = (int32_t)((float)SQRT_LUT_N * 65536 / r2);
     int32_t str = QF(strength);
+
+    /* Where can a cell be drawn at all? A cell is drawn iff
+     * i > min(T2(b), T1(b)) for its dither b; the smallest such threshold
+     * over a row's four dither values is tmin. i depends on d2 only, via
+     * the table index k = (d2 * to_idx) >> 16, and does not grow with k
+     * (the root table is non-decreasing, str >= 0 whenever anything can
+     * be drawn), so a drawable cell has k <= kmax[y & 3], i.e.
+     * d2 <= dlim[y & 3]. Each row then scans only the |dx| that can meet
+     * that bound (rounded outward), still testing every cell exactly. */
+    int32_t dlim[4];
+    for (int yy = 0; yy < 4; yy++) {
+        int32_t tmin = INT32_MAX;
+        for (int xx = 0; xx < 4; xx++) {
+            int32_t b = bayer_q(xx, yy);
+            int32_t t2 = QF(0.55f) + ((b * QF(0.35f)) >> Q), t1 = (b * QF(0.9f)) >> Q;
+            int32_t t = t1 < t2 ? t1 : t2;
+            if (t < tmin) tmin = t;
+        }
+        int lo = 0, hi = SQRT_LUT_N;   /* largest k with i(k) > tmin, by bisection */
+        if (to_idx <= 0 || ((ONE - s_sqrt[0]) * str) >> Q <= tmin) {
+            dlim[yy] = to_idx <= 0 ? r2 - 1 : -1;   /* (no table bound: plain disc) */
+            continue;
+        }
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (((ONE - s_sqrt[mid]) * str) >> Q > tmin) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        /* k <= lo  <=>  d2 * to_idx < (lo + 1) << 16 */
+        int64_t lim = (((int64_t)(lo + 1) << 16) - 1) / to_idx;
+        dlim[yy] = lim < r2 - 1 ? (int32_t)lim : r2 - 1;
+    }
+    if (y0 < 0) y0 = 0;
+    if (y1 > H - 1) y1 = H - 1;     /* px() drops off-grid cells anyway */
     for (int y = y0; y <= y1; y++) {
         int32_t dy = (int32_t)((y + 0.5f - cy) * 1.1f * 16);
         int32_t dy2 = dy * dy;
         if (dy2 >= r2) {
             continue;
         }
-        for (int x = x0; x <= x1; x++) {
-            int32_t dx = x * 16 + 8 - cx16;
-            int32_t d2 = dx * dx + dy2;
+        int32_t rem = dlim[y & 3] - dy2;
+        if (rem < 0) {
+            continue;
+        }
+        int32_t dxm = (int32_t)sqrtf((float)rem);
+        while ((int64_t)(dxm + 1) * (dxm + 1) <= rem) dxm++;
+        while ((int64_t)dxm * dxm > rem) dxm--;
+        int xa = (cx16 - 8 - dxm) >> 4, xb = ((cx16 - 8 + dxm) >> 4) + 1;
+        if (xa < x0) xa = x0;
+        if (xb > x1) xb = x1;
+        if (xa < 0) xa = 0;
+        if (xb > W - 1) xb = W - 1;
+        int32_t dx = xa * 16 + 8 - cx16;
+        int32_t d2 = dx * dx + dy2;
+        for (int x = xa; x <= xb; x++, d2 += 32 * dx + 256, dx += 16) {
             if (d2 >= r2) {
                 continue;
             }
@@ -563,6 +612,12 @@ static void avatar_xf(const avatar_t *j, float dx, float dy, float *ox, float *o
     *oy = j->foot + (dy - FIG_H) * j->sy + j->bob * w - j->hop;
 }
 
+/* Per-row extent of the cells the part fills cover this frame (lo > hi:
+ * none). The shading and outline passes walk only these columns (plus
+ * the arms) instead of the whole figure box; the extent is the hull of
+ * the very spans fill_poly writes, so no covered cell is ever missed. */
+static int16_t s_row_lo[H], s_row_hi[H];
+
 /* Scanline fill (even-odd, pixel centres) of a traced outline into the part mask. */
 static void fill_poly(const avatar_t *j, const int16_t (*pt)[2], int n, uint8_t id)
 {
@@ -579,10 +634,40 @@ static void fill_poly(const avatar_t *j, const int16_t (*pt)[2], int n, uint8_t 
     int y0 = (int)floorf(ymin), y1 = (int)ceilf(ymax);
     y0 = y0 < 0 ? 0 : y0;
     y1 = y1 >= H ? H - 1 : y1;
+
+    /* Active edge table. Edge i (vertex i -> i+1) can only cross row
+     * centres between its end points, so it is tested only on the rows
+     * [floor(lo) - 1, ceil(hi) + 1] (a margin wider than any rounding),
+     * where the exact crossing test below still decides. The active set
+     * is a bitmask walked in ascending edge index, so the crossings reach
+     * the insertion sort as the same values in the same order. */
+    int es[POLY_MAX], ee[POLY_MAX], ord[POLY_MAX];
+    for (int i = 0; i < n; i++) {
+        int k = i + 1 == n ? 0 : i + 1;
+        float lo = fminf(vy[i], vy[k]), hi = fmaxf(vy[i], vy[k]);
+        es[i] = (int)floorf(lo) - 1;
+        ee[i] = (int)ceilf(hi) + 1;
+        int s = i;   /* edge indices sorted by start row */
+        while (s > 0 && es[ord[s - 1]] > es[i]) {
+            ord[s] = ord[s - 1];
+            s--;
+        }
+        ord[s] = i;
+    }
+    uint64_t active = 0;
+    int next = 0;
     for (int y = y0; y <= y1; y++) {
         float yc = y + 0.5f;
         int nx = 0;
-        for (int i = 0; i < n; i++) {
+        while (next < n && es[ord[next]] <= y) {
+            active |= (uint64_t)1 << ord[next++];
+        }
+        for (uint64_t bits = active; bits; bits &= bits - 1) {
+            int i = __builtin_ctzll(bits);
+            if (ee[i] < y) {
+                active &= ~((uint64_t)1 << i);
+                continue;
+            }
             int k = i + 1 == n ? 0 : i + 1;
             float ya = vy[i], yb = vy[k];
             if ((ya <= yc) == (yb <= yc)) {
@@ -600,9 +685,12 @@ static void fill_poly(const avatar_t *j, const int16_t (*pt)[2], int n, uint8_t 
             int xa = (int)ceilf(xs[i] - 0.5f), xb = (int)ceilf(xs[i + 1] - 0.5f) - 1;
             xa = xa < 0 ? 0 : xa;
             xb = xb >= W ? W - 1 : xb;
-            for (int x = xa; x <= xb; x++) {
-                s_mask[y * W + x] = id;
+            if (xa > xb) {
+                continue;
             }
+            memset(&s_mask[y * W + xa], id, (size_t)(xb - xa + 1));
+            if (xa < s_row_lo[y]) s_row_lo[y] = (int16_t)xa;
+            if (xb > s_row_hi[y]) s_row_hi[y] = (int16_t)xb;
         }
     }
 }
@@ -727,6 +815,10 @@ static void draw_line_on(float x0, float y0, float x1, float y1, uint8_t on, uin
 static void draw_avatar(const avatar_t *j, const limb_t arms[2])
 {
     memset(s_mask, 0, sizeof(s_mask));
+    for (int y = 0; y < H; y++) {
+        s_row_lo[y] = W;
+        s_row_hi[y] = -1;
+    }
     fill_poly(j, BODY_PT, NPT(BODY_PT), M_BODY);
     fill_poly(j, HAIR_PT, NPT(HAIR_PT), M_HAIR);
     fill_poly(j, FACE_PT, NPT(FACE_PT), M_FACE);
@@ -756,19 +848,54 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2])
     int32_t inv_sx = QF(1.0f / j->sx), inv_a = QF(1.0f / j->a);
     float hair_hb = 40.0f * j->sy;
 
+    /* The cells an arm ellipse can hit: in_limb rejects |d| > r on either
+     * axis, so these (floor-rounded, hence never narrower) column and row
+     * ranges hold every arm cell. */
+    int arm_x0[2], arm_x1[2], arm_y0[2], arm_y1[2];
+    for (int a = 0; a < 2; a++) {
+        arm_x0[a] = (arm_q[a].x - arm_q[a].r - ONE / 2) >> Q;
+        arm_x1[a] = (arm_q[a].x + arm_q[a].r - ONE / 2) >> Q;
+        arm_y0[a] = (arm_q[a].y - arm_q[a].r - ONE / 2) >> Q;
+        arm_y1[a] = (arm_q[a].y + arm_q[a].r - ONE / 2) >> Q;
+    }
+
     for (int y = y0; y <= y1; y++) {
+        /* Only the columns a part fill or an arm can cover: every other
+         * cell of the box is M_NONE and outside both arms, which the
+         * loop below skips without side effects. Raster order is kept,
+         * so the face shade's neighbour reads see the same mask. */
+        int rlo = s_row_lo[y], rhi = s_row_hi[y];
+        /* alo..ahi: the columns where an arm test can succeed on this
+         * row; elsewhere both in_limb calls return false, so they are
+         * skipped. The tests still run in order (arm 0, then arm 1)
+         * and the mask is still written cell by cell in raster order. */
+        int alo = W, ahi = -1;
+        for (int a = 0; a < 2; a++) {
+            if (y >= arm_y0[a] && y <= arm_y1[a]) {
+                if (arm_x0[a] < alo) alo = arm_x0[a];
+                if (arm_x1[a] > ahi) ahi = arm_x1[a];
+            }
+        }
+        if (alo < rlo) rlo = alo;
+        if (ahi > rhi) rhi = ahi;
+        if (rlo < x0) rlo = x0;
+        if (rhi > x1) rhi = x1;
+        if (rlo > rhi) {
+            continue;
+        }
         float yc = y + 0.5f;
         int32_t ny = QF(clampf((yc - j->cy) / hair_hb, -1, 1));
         /* Figure-space y of this row (the head's bob is small enough to ignore here). */
         int32_t dyl = QF((yc - j->foot + j->hop) / j->sy + FIG_H);
         int32_t fy = y * ONE + ONE / 2;
-        for (int x = x0; x <= x1; x++) {
+        for (int x = rlo; x <= rhi; x++) {
             int32_t fx = x * ONE + ONE / 2;
             int32_t lx, ly;
 
             /* Arms sit in front of everything: jacket sleeves. */
             bool done = false;
-            for (int a = 0; a < 2 && !done; a++) {
+            int na = x < alo || x > ahi ? 0 : 2;   /* 0: no arm can cover this cell */
+            for (int a = 0; a < na && !done; a++) {
                 if (in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
                     s_mask[y * W + x] = M_ARM;
                     /* The +v end of the ellipse is the hand: a jacket sleeve,
@@ -810,15 +937,30 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2])
                 }
             } else if (m == M_FACE) {
                 /* The fringe and the side hair cast a soft shade on the face. */
-                int near = 0;
-                for (int k = 1; k <= 2; k++) {
-                    near |= get_mask(x, y - k) == M_HAIR || get_mask(x - k, y) == M_HAIR ||
-                            get_mask(x + k, y) == M_HAIR;
-                }
+                /* The shade needs both the dither and a hair cell within
+                 * two cells above, left or right. The neighbour reads see
+                 * the live mask exactly as before (cells above and to the
+                 * left already shaded, cells to the right not yet); the
+                 * dither is tested first since it alone can rule the shade
+                 * out, and interior cells read the mask directly. */
                 int32_t b = bayer_q(x, y);
                 uint8_t c = C_SKIN;
-                if (near && b < QF(0.6f)) {
-                    c = C_SKIND;
+                if (b < QF(0.6f)) {
+                    int near;
+                    if (x >= 2 && x < W - 2 && y >= 2) {
+                        const uint8_t *mp = &s_mask[y * W + x];
+                        near = mp[-W] == M_HAIR || mp[-1] == M_HAIR || mp[1] == M_HAIR ||
+                               mp[-2 * W] == M_HAIR || mp[-2] == M_HAIR || mp[2] == M_HAIR;
+                    } else {
+                        near = 0;
+                        for (int k = 1; k <= 2; k++) {
+                            near |= get_mask(x, y - k) == M_HAIR || get_mask(x - k, y) == M_HAIR ||
+                                    get_mask(x + k, y) == M_HAIR;
+                        }
+                    }
+                    if (near) {
+                        c = C_SKIND;
+                    }
                 }
                 px(x, y, c);
             } else {
@@ -861,11 +1003,33 @@ static void draw_avatar(const avatar_t *j, const limb_t arms[2])
     }
 
     /* Hard outline on the silhouette, and seams where parts overlap. */
+    /* Only the columns a part fill or an arm covered can hold a non-M_NONE
+     * cell; the rest of the box is skipped (it would `continue` anyway).
+     * The pass reads the mask only and writes each cell at most once, so
+     * walk order does not matter. */
     static const int8_t N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    int ox0 = x0 > 0 ? x0 - 1 : 0;
     for (int y = y0 > 0 ? y0 - 1 : 0; y <= y1 && y < H; y++) {
-        for (int x = x0 > 0 ? x0 - 1 : 0; x <= x1 && x < W; x++) {
-            uint8_t m = s_mask[y * W + x];
+        int rlo = s_row_lo[y], rhi = s_row_hi[y];
+        for (int a = 0; a < 2; a++) {
+            if (y >= arm_y0[a] && y <= arm_y1[a]) {
+                if (arm_x0[a] < rlo) rlo = arm_x0[a];
+                if (arm_x1[a] > rhi) rhi = arm_x1[a];
+            }
+        }
+        if (rlo < ox0) rlo = ox0;
+        if (rhi > x1) rhi = x1;
+        if (rhi > W - 1) rhi = W - 1;
+        const uint8_t *mrow = &s_mask[y * W];
+        bool inner_y = y > 0 && y < H - 1;
+        for (int x = rlo; x <= rhi; x++) {
+            uint8_t m = mrow[x];
             if (m == M_NONE) {
+                continue;
+            }
+            /* Interior cells: all four neighbours are on the grid. */
+            if (inner_y && x > 0 && x < W - 1 && mrow[x + 1] == m && mrow[x - 1] == m &&
+                mrow[x + W] == m && mrow[x - W] == m) {
                 continue;
             }
             for (int k = 0; k < 4; k++) {
