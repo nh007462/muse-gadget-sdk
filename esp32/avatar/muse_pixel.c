@@ -852,7 +852,11 @@ static const muse_pixel_artpack_t s_builtin_pack = {
 #ifdef ART_PACK_NAME
 #define MUSE_ART_LEGACY_NAME ART_PACK_NAME
 #else
-#define MUSE_ART_LEGACY_NAME "Tema"
+/* Renamed "TemaOld" (Hayashi, 2026-12-08): the name/persistence key
+ * "Tema" now belongs to the new full-body Tema pack (v4); this
+ * pixel-face pack is kept under the old key until the new pack is
+ * flashed and verified, then discarded. */
+#define MUSE_ART_LEGACY_NAME "TemaOld"
 #endif
 static const muse_pixel_artpack_t s_legacy_pack = {
     .name = MUSE_ART_LEGACY_NAME,
@@ -1938,6 +1942,185 @@ unsigned muse_pixel_frame_count(void)
     return s_frame_count;
 }
 
+/* ---- VERBATIM packs (Tema v4, SPEC section 8) -----------------------
+ * A pack flagged MUSE_PACK_F_VERBATIM is the picture itself: the base
+ * bitmap is blitted 1:1 and the states are whole-rectangle swaps of
+ * parts cut from that same picture (eyes, mouth, hand/mic props), at
+ * the picture's own coordinates. No deformation, no procedural face
+ * parts, no outline pass, no aura/sparkles, no state glyphs. Motion is
+ * part swaps plus integer-cell stamp shifts only. The state SELECTION
+ * mirrors the shared path's rules; only the drawing differs. The
+ * verbatim stamp alphabet covers the whole palette: '.' transparent,
+ * '0'-'9' indices 0-9, 'a'-'v' indices 10-31. */
+static void v_stamp(const char *const *rows, int n, int x0, int y0)
+{
+    if (!rows) {
+        return;
+    }
+    for (int r = 0; r < n; r++) {
+        const char *row = rows[r];
+        if (!row) {
+            continue;
+        }
+        for (int c = 0; row[c]; c++) {
+            char ch = row[c];
+            if (ch == '.') {
+                continue;
+            }
+            int v = (ch >= '0' && ch <= '9') ? ch - '0' : ch - 'a' + 10;
+            px(x0 + c, y0 + r, (uint8_t)v);
+        }
+    }
+}
+
+static void draw_verbatim_frame(const muse_pixel_artpack_t *pk,
+                                const muse_pose_t *p, muse_mode_t mode,
+                                float blink, float happy, float sleepy,
+                                float weak, float dizzy, float singing,
+                                bool working, float fade, float t,
+                                float level, const muse_speaking_t *speech)
+{
+    /* 1. the picture, verbatim (identity sampling; the background was
+     * already filled with C_BG by the caller). */
+    for (int i = 0; i < W * H; i++) {
+        if (pk->part[i] != M_NONE) {
+            s_fb[i] = pk->base[i];
+        }
+    }
+
+    /* 2. eyes: state selection mirrors the shared path; the swap is a
+     * whole-rectangle stamp, blink included (no lid band). */
+    float open = 1.0f - blink;
+    int style = 0;   /* 0 normal, 1 wide, 2 happy, 3 x */
+    switch (mode) {
+    case MUSE_MODE_BOOT:
+        open = p->mode_t < 0.9f ? 0.0f : clampf((p->mode_t - 0.9f) / 0.3f, 0, 1);
+        break;
+    case MUSE_MODE_LISTENING:
+        style = 1;
+        break;
+    case MUSE_MODE_THINKING:
+        open *= working ? 1.0f : 0.85f;
+        break;
+    case MUSE_MODE_SPEAKING:
+        if (speech->heard_voice && speech->quiet > .52f) {
+            style = 2;
+        }
+        if (speech->eye_wide > .4f) {
+            style = 1;
+        }
+        break;
+    case MUSE_MODE_ERROR:
+        style = 3;
+        break;
+    case MUSE_MODE_OFF:
+        open = clampf((1.0f - p->mode_t / 1.0f) * 1.5f, 0, 1);
+        break;
+    default:
+        break;
+    }
+    if (happy > 0.2f) {
+        style = 2;
+    }
+    if (sleepy > 0) {
+        open *= 1.0f - 0.85f * sleepy;
+    }
+    if (weak > 0) {
+        open *= 1.0f - 0.45f * weak;
+    }
+    if (dizzy > 0.5f) {
+        style = 3;
+    }
+    const char *const *el, *const *er;
+    if (style == 2) {
+        el = pk->veye_happy_l; er = pk->veye_happy_r;
+    } else if (style == 3) {
+        el = pk->veye_x_l; er = pk->veye_x_r;
+    } else if (style == 1 && open >= 0.5f) {
+        el = pk->veye_wide_l; er = pk->veye_wide_r;
+    } else if (open >= 0.5f) {
+        el = pk->veye_open_l; er = pk->veye_open_r;
+    } else {
+        el = pk->veye_shut_l; er = pk->veye_shut_r;
+    }
+    v_stamp(el, pk->veye_n, pk->v_eye_l_x, pk->v_eye_l_y);
+    v_stamp(er, pk->veye_n, pk->v_eye_r_x, pk->v_eye_r_y);
+
+    /* 3. mouth: the art's own mouth rectangle and its pixel edits. */
+    const char *const *mo = pk->vmouth_tiny;
+    switch (mode) {
+    case MUSE_MODE_LISTENING:
+        mo = pk->vmouth_o;
+        break;
+    case MUSE_MODE_THINKING:
+        mo = working ? pk->vmouth_tiny : pk->vmouth_hmm;
+        break;
+    case MUSE_MODE_SPEAKING: {
+        float mopen = clampf(speech->mouth * (speech->heard_voice ? 2.0f / 3.0f : .5f),
+                             0, .45f + .13f * singing);
+        if (speech->heard_voice && speech->quiet > .52f) {
+            mo = pk->vmouth_smile;
+        } else if (mopen > .16f &&
+                   (!speech->heard_voice || level < speech->energy * .8f)) {
+            mo = pk->vmouth_o;
+        }
+        break;
+    }
+    case MUSE_MODE_ERROR:
+        mo = pk->vmouth_flat;
+        break;
+    case MUSE_MODE_OFF:
+        mo = pk->vmouth_smile;
+        break;
+    default:
+        break;
+    }
+    if (happy > 0.2f) {
+        mo = pk->vmouth_grin;
+    }
+    if (weak > 0.4f && happy <= 0.2f) {
+        mo = pk->vmouth_flat;
+    }
+    v_stamp(mo, pk->vmouth_n, pk->v_mouth_x, pk->v_mouth_y);
+
+    /* 4. props at fixed anchors; animation is integer-cell shifts. */
+    const char *const *hand = pk->vprop_hand;
+    int hn = pk->vprop_hand_n;
+    if (hand && !(dizzy > 0.0f || sleepy > 0.3f)) {
+        if (happy > 0.5f) {          /* tap / pet: both hands up, wiggling */
+            int wig = ((int)(t * 7.0f) % 2) ? 1 : -1;
+            v_stamp(hand, hn, pk->v_hand_face_l_x, pk->v_hand_face_l_y + wig);
+            v_stamp(hand, hn, pk->v_hand_face_r_x, pk->v_hand_face_r_y - wig);
+        } else if (mode == MUSE_MODE_LISTENING || mode == MUSE_MODE_ERROR) {
+            v_stamp(hand, hn, pk->v_hand_face_l_x, pk->v_hand_face_l_y);
+            v_stamp(hand, hn, pk->v_hand_face_r_x, pk->v_hand_face_r_y);
+        } else if (mode == MUSE_MODE_THINKING) {
+            if (working) {           /* belly taps, alternating */
+                int alt = (int)(t * 11.0f) % 2;
+                v_stamp(hand, hn, pk->v_hand_belly_l_x, pk->v_hand_belly_l_y + (alt ? 1 : 0));
+                v_stamp(hand, hn, pk->v_hand_belly_r_x, pk->v_hand_belly_r_y + (alt ? 0 : 1));
+            } else {                 /* one hand at the chin */
+                v_stamp(hand, hn, pk->v_hand_chin_x, pk->v_hand_chin_y);
+            }
+        } else if (mode == MUSE_MODE_SPEAKING) {
+            if (singing > 0.02f && pk->vprop_mic) {
+                int bob = (int)(t * 3.6f) % 2;
+                int sway = ((int)(t * 2.2f) % 2) ? 1 : -1;
+                v_stamp(hand, hn, pk->v_hand_waist_l_x + sway, pk->v_hand_waist_l_y);
+                v_stamp(pk->vprop_mic, pk->vprop_mic_n, pk->v_mic_x, pk->v_mic_y + bob);
+            } else {
+                v_stamp(hand, hn, pk->v_hand_waist_l_x, pk->v_hand_waist_l_y);
+                v_stamp(hand, hn, pk->v_hand_waist_r_x, pk->v_hand_waist_r_y);
+            }
+        } else if (mode == MUSE_MODE_OFF) {
+            if (fade > 0.25f) {      /* waving goodbye */
+                int wv = (int)(t * 5.0f) % 2;
+                v_stamp(hand, hn, pk->v_hand_face_r_x + wv, pk->v_hand_face_r_y);
+            }
+        }
+    }
+}
+
 void muse_pixel_render(const muse_pose_t *p)
 {
     static muse_speaking_t speech;
@@ -1997,6 +2180,19 @@ void muse_pixel_render(const muse_pose_t *p)
     float blink = eyes_update(p, dt);
 
     memset(s_fb, C_BG, sizeof(s_fb));
+
+    /* VERBATIM packs (SPEC section 8): the picture is the picture -
+     * base blit plus rectangle part swaps only. The whole shared path
+     * below (deformation, procedural layers, state glyphs) is skipped;
+     * packs without the flag never take this branch. */
+    {
+        const muse_pixel_artpack_t *vpk = cur_pack();
+        if (vpk->flags & MUSE_PACK_F_VERBATIM) {
+            draw_verbatim_frame(vpk, p, mode, blink, happy, sleepy, weak,
+                                dizzy, singing, working, fade, t, level, &speech);
+            return;
+        }
+    }
 
     /* ---- body motion ---- */
     float bob, breathe_rate = 2.0f, lean = 0, hop = 0;

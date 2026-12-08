@@ -29,7 +29,11 @@
 #ifdef ART_PACK_NAME
 #define MUSE_ART_LEGACY_NAME ART_PACK_NAME
 #else
-#define MUSE_ART_LEGACY_NAME "Tema"
+/* Renamed "TemaOld" (Hayashi, 2026-12-08): the name/persistence key
+ * "Tema" now belongs to the new full-body Tema pack (v4); this
+ * pixel-face pack is kept under the old key until the new pack is
+ * flashed and verified, then discarded. */
+#define MUSE_ART_LEGACY_NAME "TemaOld"
 #endif
 static const muse_pixel_artpack_t MUSE_ART_LEGACY = {
     .name = MUSE_ART_LEGACY_NAME,

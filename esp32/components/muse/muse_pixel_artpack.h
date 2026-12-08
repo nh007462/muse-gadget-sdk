@@ -88,6 +88,35 @@ typedef struct {
     const char *const *prop_mic;  uint8_t prop_mic_n;
     int16_t prop_hand_dx, prop_hand_dy;
     int16_t prop_mic_dx, prop_mic_dy;
+    /* V4 extension (Tema pack v4, SPEC section 8): VERBATIM mode.
+     * The tables below are whole rectangles cut from the pack's own
+     * base picture (both eyes separately, as drawn), encoded as row
+     * strings where '.' is transparent, '0'-'9' are palette indices
+     * 0-9 and 'a'-'v' are indices 10-31 - any palette index is
+     * representable, so the rectangles are the picture's own pixels.
+     * The origins/anchors are grid coordinates (eye/mouth origins are
+     * rectangle top-lefts; prop anchors are stamp top-lefts). All
+     * fields are zero/NULL for packs authored before this extension,
+     * which never set MUSE_PACK_F_VERBATIM. */
+    const char *const *veye_open_l;  const char *const *veye_open_r;
+    const char *const *veye_shut_l;  const char *const *veye_shut_r;
+    const char *const *veye_happy_l; const char *const *veye_happy_r;
+    const char *const *veye_wide_l;  const char *const *veye_wide_r;
+    const char *const *veye_x_l;     const char *const *veye_x_r;
+    uint8_t veye_n;
+    int16_t v_eye_l_x, v_eye_l_y, v_eye_r_x, v_eye_r_y;
+    const char *const *vmouth_tiny;  const char *const *vmouth_smile;
+    const char *const *vmouth_o;     const char *const *vmouth_hmm;
+    const char *const *vmouth_grin;  const char *const *vmouth_flat;
+    uint8_t vmouth_n;
+    int16_t v_mouth_x, v_mouth_y;
+    const char *const *vprop_hand; uint8_t vprop_hand_n;
+    const char *const *vprop_mic;  uint8_t vprop_mic_n;
+    int16_t v_hand_face_l_x, v_hand_face_l_y, v_hand_face_r_x, v_hand_face_r_y;
+    int16_t v_hand_chin_x, v_hand_chin_y;
+    int16_t v_hand_waist_l_x, v_hand_waist_l_y, v_hand_waist_r_x, v_hand_waist_r_y;
+    int16_t v_hand_belly_l_x, v_hand_belly_l_y, v_hand_belly_r_x, v_hand_belly_r_y;
+    int16_t v_mic_x, v_mic_y;
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
@@ -101,6 +130,11 @@ typedef struct {
 #define MUSE_PACK_F_PROPS     0x20  /* draw the pack's prop stamps (hand / hand+mic)
                                      * for the state gestures instead of the ellipse
                                      * arms (Chibi v3, SPEC 7.6) */
+#define MUSE_PACK_F_VERBATIM  0x40  /* the picture is the picture: base blit 1:1 plus
+                                     * rectangle part swaps from the pack's own art;
+                                     * no deformation, no procedural layers, no
+                                     * outline pass, no state glyphs (Tema v4,
+                                     * SPEC section 8) */
 
 /* The procedural avatar's name in the picker and in the saved setting. */
 #define MUSE_PIXEL_ARTPACK_BUILTIN_NAME "Built-in"
