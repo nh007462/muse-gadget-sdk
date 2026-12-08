@@ -163,6 +163,14 @@ size_t muse_settings_hatch_token_len(void);
 const char *muse_settings_side_chat_id(void);
 void muse_settings_set_side_chat_id(const char *id);
 
+/* The pixel avatar's chosen art pack (multi-art), kept by display name -
+ * not index, so a saved choice still names the same art when a build's
+ * pack list changes. "Built-in" is the procedural avatar; "" until the
+ * picker is first used. */
+#define MUSE_PIXEL_ART_NAME_MAX 47
+const char *muse_settings_pixel_art(void);
+void muse_settings_set_pixel_art(const char *name);
+
 void muse_settings_set_volume(int pct);
 void muse_settings_set_speaker_on(bool on);
 /* The same, made from outside the gadget (shown with "Set by phone"). */

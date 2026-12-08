@@ -765,3 +765,29 @@ void muse_settings_set_side_chat_id(const char *id)
     s_side_chat_loaded = true;
     save_str("sidechat", s_side_chat_id);
 }
+
+/* The pixel avatar's art pack choice (multi-art), kept like the side
+ * chat id: the pack's display name in NVS under "px_art", read on first
+ * use. Device-local (no protocol field of its own), so no listener
+ * hears it. The name - never an index - is what muse_ui.c hands to
+ * muse_pixel_artpack_select_name() before the first frame. */
+static char s_pixel_art[MUSE_PIXEL_ART_NAME_MAX + 1];
+static bool s_pixel_art_loaded;
+
+const char *muse_settings_pixel_art(void)
+{
+    if (!s_pixel_art_loaded) {
+        s_pixel_art[0] = '\0';
+        load_str("px_art", s_pixel_art, sizeof(s_pixel_art));
+        s_pixel_art[MUSE_PIXEL_ART_NAME_MAX] = '\0';
+        s_pixel_art_loaded = true;
+    }
+    return s_pixel_art;
+}
+
+void muse_settings_set_pixel_art(const char *name)
+{
+    strlcpy(s_pixel_art, name ? name : "", sizeof(s_pixel_art));
+    s_pixel_art_loaded = true;
+    save_str("px_art", s_pixel_art);
+}

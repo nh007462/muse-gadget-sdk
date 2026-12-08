@@ -73,6 +73,7 @@
 #include "muse_perf.h"
 #define MUSE_PIXEL_OPTIONAL_CELLS
 #include "muse_pixel.h"
+#include "muse_pixel_artpack.h"
 #undef MUSE_PIXEL_OPTIONAL_CELLS
 /* Optional: existing custom avatars only implement the strip-scaling API. */
 #if defined(__APPLE__)
@@ -3522,6 +3523,39 @@ __attribute__((weak)) uint32_t muse_pixel_working_accent(void)
     return 0;
 }
 
+/* Art packs (multi-art): without the pixel renderer linked, the list is
+ * just the Built-in avatar, which is also the only selectable entry. */
+__attribute__((weak)) int muse_pixel_artpack_count(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) const char *muse_pixel_artpack_name(int index)
+{
+    (void)index;
+    return NULL;
+}
+
+__attribute__((weak)) int muse_pixel_artpack_active(void)
+{
+    return -1;
+}
+
+__attribute__((weak)) const char *muse_pixel_artpack_active_name(void)
+{
+    return MUSE_PIXEL_ARTPACK_BUILTIN_NAME;
+}
+
+__attribute__((weak)) bool muse_pixel_artpack_select(int index)
+{
+    return index == -1;
+}
+
+__attribute__((weak)) bool muse_pixel_artpack_select_name(const char *name)
+{
+    return name && !strcmp(name, MUSE_PIXEL_ARTPACK_BUILTIN_NAME);
+}
+
 #if CONFIG_MUSE_SMALL_FULL_REPLY
 /* While Muse thinks or answers, the caption takes the screen and Muse steps
  * aside; otherwise it's the usual two-line band over the bottom of the face. */
@@ -3955,6 +3989,18 @@ static void volume_watch(void)
 
 static void frame_tick_body(void)
 {
+    /* The saved pixel-art choice (multi-art) applies once, here at the
+     * head of the first frame tick: the pack is selected before anything
+     * renders, so the face never flashes the default art first. A name
+     * the build no longer carries simply leaves the default in place. */
+    static bool s_art_applied;
+    if (!s_art_applied) {
+        s_art_applied = true;
+        const char *art = muse_settings_pixel_art();
+        if (art[0]) {
+            muse_pixel_artpack_select_name(art);
+        }
+    }
 #if CONFIG_MUSE_PIXEL_AVATAR
     muse_pixel_avatar_poll(); /* bounded retry; independent of cloud success */
 #endif

@@ -52,6 +52,7 @@
 #include "muse_passcode.h"
 #include "muse_passcode_ui.h"
 #include "muse_settings.h"
+#include "muse_pixel_artpack.h"
 #if CONFIG_MUSE_AVATAR_SYNC
 #include "muse_avatar.h"
 #endif
@@ -246,6 +247,9 @@ static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *
 static lv_obj_t *s_talk, *s_aboutp, *s_dev, *s_tests, *s_vib;
 static lv_obj_t *s_passp, *s_pass_lockp;                   /* Passcode and its Lock */
 static lv_obj_t *s_facep;                                   /* Watch face */
+static lv_obj_t *s_pixartp;                                 /* Pixel art (under Watch face) */
+static lv_obj_t *s_pixart_rows[16], *s_pixart_checks[16];   /* Built-in + up to 15 packs */
+static int s_pixart_n;
 static lv_obj_t *s_about_reset;
 /* Developer mode (muse_settings_developer()): five taps on About's FW
  * card within 1.5 s of each other turn it on. */
@@ -943,7 +947,7 @@ static void drop(lv_obj_t *p)
     forget_controls(p);   /* the bench's named controls never point into a freed page */
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_pixartp, &s_proxy,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -970,7 +974,7 @@ static void drop_all_but(lv_obj_t *keep)
 {
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_pixartp, &s_proxy,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -2182,6 +2186,8 @@ static void tick_sleep(void)
  * Large or Small, a tap switching between them. On boards with the avatar
  * face (muse_link_face_available). */
 static lv_obj_t *s_face_rows[2], *s_face_checks[2], *s_face_avatar_lbl, *s_face_size, *s_face_size_val;
+static lv_obj_t *s_face_art, *s_face_art_val;
+static void on_face_art(lv_event_t *e);
 
 static void tick_face(void);
 
@@ -2211,6 +2217,7 @@ static void build_face_page(lv_obj_t *tile)
         lv_obj_set_style_text_color(s_face_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     s_face_size = row(list, NULL, "Size", &s_face_size_val, on_face_size, NULL);
+    s_face_art = row(list, NULL, "Pixel art", &s_face_art_val, on_face_art, NULL);
 }
 
 static void tick_face(void)
@@ -2226,6 +2233,8 @@ static void tick_face(void)
     set_text(s_face_avatar_lbl, name);
     lv_obj_set_flag(s_face_size, LV_OBJ_FLAG_HIDDEN, !avatar);   /* the avatar face's own option */
     set_text(s_face_size_val, muse_link_face_size_small() ? "Small" : "Large");
+    lv_obj_set_flag(s_face_art, LV_OBJ_FLAG_HIDDEN, avatar);   /* the pixel face's own option */
+    set_text(s_face_art_val, muse_pixel_artpack_active_name());
 }
 
 /* ---------- Talk (screen, button or both) ---------- */
@@ -2935,7 +2944,11 @@ static void forget_controls(lv_obj_t *p)
     } else if (p == s_facep) {
         memset(s_face_rows, 0, sizeof(s_face_rows));
         memset(s_face_checks, 0, sizeof(s_face_checks));
-        s_face_avatar_lbl = s_face_size = s_face_size_val = NULL;
+        s_face_avatar_lbl = s_face_size = s_face_size_val = s_face_art = s_face_art_val = NULL;
+    } else if (p == s_pixartp) {
+        memset(s_pixart_rows, 0, sizeof(s_pixart_rows));
+        memset(s_pixart_checks, 0, sizeof(s_pixart_checks));
+        s_pixart_n = 0;
     } else if (p == s_tests) {
         s_tests_vib = s_tests_img = s_tests_img_lbl = s_tests_img_note = NULL;
 #if MUSE_VIB_TESTS
@@ -3477,6 +3490,59 @@ static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
 static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
 #endif
 
+/* ---------- Pixel art (the pixel face's art packs, under Watch face) ---------- */
+
+/* Built-in first, then the packs this build carries (the picker caps at
+ * 15). The active row wears the check; a tap switches the renderer's
+ * pack at once and saves its name, which is what boot re-applies. */
+static void tick_pixart(void)
+{
+    if (!s_pixartp) {
+        return;
+    }
+    int active = muse_pixel_artpack_active();
+    for (int i = 0; i < s_pixart_n; i++) {
+        set_text(s_pixart_checks[i], i - 1 == active ? LV_SYMBOL_OK : "");
+    }
+}
+
+static void on_pixart_choice(lv_event_t *e)
+{
+    if (muse_pixel_artpack_select((int)(intptr_t)lv_event_get_user_data(e))) {
+        muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
+    }
+    tick_pixart();
+}
+
+static void build_pixart_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_pixartp = page(tile, "Pixel art", true, &list);
+    int n = muse_pixel_artpack_count();
+    if (n > 15) {
+        n = 15;
+    }
+    s_pixart_n = n + 1;
+    s_pixart_rows[0] = row(list, NULL, MUSE_PIXEL_ARTPACK_BUILTIN_NAME, &s_pixart_checks[0],
+                           on_pixart_choice, (void *)(intptr_t)-1);
+    for (int i = 0; i < n; i++) {
+        s_pixart_rows[i + 1] = row(list, NULL, muse_pixel_artpack_name(i), &s_pixart_checks[i + 1],
+                                   on_pixart_choice, (void *)(intptr_t)i);
+    }
+    for (int i = 0; i < s_pixart_n; i++) {
+        lv_obj_set_style_text_color(s_pixart_checks[i], lv_color_hex(COLOR_ACCENT), 0);
+    }
+    tick_pixart();
+}
+
+static const page_t PIXART = { &s_pixartp, build_pixart_page, &FACE };
+
+static void on_face_art(lv_event_t *e)
+{
+    (void)e;
+    open_page(&PIXART);
+}
+
 #if CONFIG_MUSE_VIDEO
 /* Phone camera: the video view, which asks the phone for a stream. */
 static void on_camera(lv_event_t *e)
@@ -3726,7 +3792,7 @@ static const char *const BENCH_PAGES[][2] = {
     { "home", NULL },          { "wifi", "wifi" },         { "muse", "muse" },   { "ble", "bluetooth" },
     { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "sleep", "display" }, { "display", "display" },
     { "battery", "battery" },  { "talk", "talk" },         { "about", "about" }, { "developer", "developer" },
-    { "passcode", "passcode" }, { "watchface", "watchface" }, { "tests", "tests" }, { "vibration", "vibration" },
+    { "passcode", "passcode" }, { "watchface", "watchface" }, { "pixelart", "pixelart" }, { "tests", "tests" }, { "vibration", "vibration" },
 #if CONFIG_MUSE_UI_THEME
     { "appearance", "appearance" },
 #endif
@@ -3829,6 +3895,8 @@ void muse_settings_ui_tick(bool visible)
         tick_sleep();
     } else if (s_current == s_facep) {
         tick_face();
+    } else if (s_current == s_pixartp) {
+        tick_pixart();
     } else if (s_current == s_battery) {
         tick_battery();
     } else if (s_current == s_talk) {
@@ -3865,7 +3933,7 @@ void muse_settings_ui_open(const char *name)
     } pages[] = {
         { "sound", &SOUND }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
         { "bluetooth", &BLE }, { "wifi", &WIFI }, { "muse", &HATCH }, { "about", &ABOUT }, { "developer", &DEV },
-        { "passcode", &PASS }, { "watchface", &FACE },
+        { "passcode", &PASS }, { "watchface", &FACE }, { "pixelart", &PIXART },
 #if CONFIG_MUSE_UI_THEME
         { "appearance", &APPEARANCE },
 #endif
@@ -3878,6 +3946,7 @@ void muse_settings_ui_open(const char *name)
             if (pages[i].page == &PASS && !muse_passcode_supported()) return;
             if (pages[i].page == &SOUND && screen_only()) return;
             if (pages[i].page == &FACE && !muse_link_face_available()) return;
+            if (pages[i].page == &PIXART && !muse_link_face_available()) return;
             open_page(pages[i].page);
             return;
         }
@@ -3931,6 +4000,7 @@ static lv_obj_t *named(const char *what)
     if (!strcmp(what, "face.pixel")) return s_facep ? s_face_rows[0] : NULL;
     if (!strcmp(what, "face.avatar")) return s_facep ? s_face_rows[1] : NULL;
     if (!strcmp(what, "face.size")) return s_facep ? s_face_size : NULL;
+    if (!strcmp(what, "face.art")) return s_facep ? s_face_art : NULL;
     if (!strcmp(what, "pass.on")) return s_pass_on;
     if (!strcmp(what, "pass.switch")) return s_pass_sw;
     if (!strcmp(what, "pass.change")) return s_pass_change;
@@ -4035,7 +4105,7 @@ const char *muse_settings_ui_page_name(void)
         { s_sound, "sound" }, { s_sleep, "sleep" }, { s_battery, "battery" }, { s_power, "power" },
         { s_text, "text" }, { s_talk, "talk" }, { s_aboutp, "about" }, { s_dev, "developer" },
         { s_tests, "tests" }, { s_vib, "vibration" }, { s_passp, "passcode" }, { s_pass_lockp, "passcode_lock" },
-        { s_facep, "watchface" }, { s_proxy, "proxy" },
+        { s_facep, "watchface" }, { s_pixartp, "pixelart" }, { s_proxy, "proxy" },
 #if CONFIG_MUSE_UI_THEME
         { s_appearance, "appearance" },
 #endif

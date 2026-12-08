@@ -33,6 +33,38 @@
 #include "muse_pixel.h"
 #include "muse_speaking.h"
 
+/* ==== PIXEL-ART PATCH: optional generated art (tools/convert.py) ====
+ * When muse_pixel_art.h sits next to this file, the base composition and
+ * the eye / mouth / cheek stamps come from the art PNGs instead of the
+ * built-in polygons and tables. All state logic is unchanged; without the
+ * header this file renders exactly as before. */
+#if defined(__has_include) && __has_include("muse_pixel_art.h")
+#include "muse_pixel_art.h"
+#define MUSE_PIXEL_HAVE_ART 1
+#endif
+
+/* ==== PIXEL-ART PATCH: grid geometry (tools/convert.py, non-128 grids) ====
+ * A header generated for a non-128 grid carries ART_GRID_W/H and scaled
+ * placement constants. When present, the art path and the stamp placement
+ * use them; the grid must match the compile-time MUSE_PX_W/H. */
+#if defined(MUSE_PIXEL_HAVE_ART) && defined(ART_GRID_W)
+#define MUSE_PIXEL_ART_GEOMETRY 1
+#if ART_GRID_W != MUSE_PX_W || ART_GRID_H != MUSE_PX_H
+#error "muse_pixel_art.h was generated for a different grid than MUSE_PX_W/H"
+#endif
+#endif
+
+/* ==== MULTI-ART: switchable art packs ====
+ * What the renderer draws with is an art pack (muse_pixel_artpack.h):
+ * the generated header's set, any packs an aggregator header registers,
+ * or the Built-in tables further down. Switching is a pointer swap; the
+ * animation state machine never notices. */
+#include "muse_pixel_artpack.h"
+#if defined(__has_include) && __has_include("muse_pixel_artpacks.h")
+#include "muse_pixel_artpacks.h"
+#define MUSE_PIXEL_HAVE_ARTPACKS 1
+#endif
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -724,8 +756,367 @@ static void draw_line_on(float x0, float y0, float x1, float y1, uint8_t on, uin
     }
 }
 
+
+
+/* ==== MULTI-ART: the pack registry ====
+ * Built-in is not a pack: it is the procedural figure and the tables
+ * below, described by s_builtin_pack so the stamp code has one shape for
+ * every source. s_active == NULL selects it. The default active pack -
+ * pack 0 when the build carries any, else Built-in - is exactly what the
+ * pre-multi-art build drew in each configuration. */
+static const char *const BI_EYE[] = {
+    ".....#............",
+    ".#....##..........",
+    "..###########.....",
+    ".##############...",
+    "################..",
+    ".##..######ooo##..",
+    ".##..######ooo##..",
+    "..#..#######o###..",
+    "...#.###########..",
+    ".....###########..",
+    ".....##gggggggg#..",
+    "......#ggggggg##..",
+    "......##gggggg#...",
+    ".......##ggg##....",
+    "........#####.....",
+};
+static const char *const BI_EYEW[] = {
+    ".....#............",
+    ".#....##..........",
+    "..###########.....",
+    ".##############...",
+    "################..",
+    ".##..######ooo##..",
+    ".##..######ooo##..",
+    "..#..#######o###..",
+    "...#.###########..",
+    ".....###########..",
+    ".....###########..",
+    ".....##gggggggg#..",
+    ".....#ggggggggg#..",
+    "......#ggggggg##..",
+    "......##gggggg#...",
+    ".......##ggg##....",
+    "........#####.....",
+};
+static const char *const BI_HAPPY[] = { "...#####...", ".##.....##.", "##.......##" };
+static const char *const BI_XS[] = {
+    "#.....#",
+    ".#...#.",
+    "..#.#..",
+    "...#...",
+    "..#.#..",
+    ".#...#.",
+    "#.....#",
+};
+static const char *const BI_SHUT[] = { "#...............", ".############...", "...#########...." };
+static const char *const BI_CHEEK[] = { ".#####.", "#######", "#######", ".#####." };
+static const char *const BI_M_SMILE[] = { "#...#", ".###." };
+static const char *const BI_M_O[] = { ".##.", "#oo#", "#oo#", ".##." };
+static const char *const BI_M_HMM[] = { "...##", "###.." };
+static const char *const BI_M_GRIN[] = { "#######", ".##o##.", "..###.." };
+static const char *const BI_M_FLAT[] = { "#####" };
+static const char *const BI_M_TINY[] = { "####" };
+
+static const muse_pixel_artpack_t s_builtin_pack = {
+    .name = MUSE_PIXEL_ARTPACK_BUILTIN_NAME,
+    .base = NULL, .part = NULL,
+    .eye = BI_EYE, .eye_n = 15, .eyew = BI_EYEW, .eyew_n = 17,
+    .shut = BI_SHUT, .shut_n = 3, .happy = BI_HAPPY, .happy_n = 3,
+    .xs = BI_XS, .xs_n = 7, .cheek = BI_CHEEK, .cheek_n = 4, .cheek_w = 7,
+    .m_smile = BI_M_SMILE, .m_smile_n = 2, .m_o = BI_M_O, .m_o_n = 4,
+    .m_hmm = BI_M_HMM, .m_hmm_n = 2, .m_grin = BI_M_GRIN, .m_grin_n = 3,
+    .m_flat = BI_M_FLAT, .m_flat_n = 1, .m_tiny = BI_M_TINY, .m_tiny_n = 1,
+    .eye_x0_l = 10, .eye_x0_r = 7, .eye_top_n = 8, .eye_top_w = 9, .eye_band = 5,
+    .happy_dx = 5, .happy_dy = 1, .xs_dx = 3, .xs_dy = 3,
+    .shut_dx_l = 8, .shut_dx_r = 7, .shut_dy = 1,
+    .m_smile_dx = 2, .m_smile_dy = 1, .m_o_dx = 2, .m_o_dy = 1,
+    .m_hmm_dx = 2, .m_hmm_dy = 1, .m_grin_dx = 3, .m_grin_dy = 1,
+    .m_flat_dx = 2, .m_flat_dy = 0, .m_tiny_dx = 2, .m_tiny_dy = 0,
+};
+
+/* The generated header's set as a pack: the legacy single-pack form,
+ * used when no aggregator is compiled in (the aggregator carries its own
+ * copy of this descriptor as MUSE_ART_LEGACY). The name is the header's
+ * ART_PACK_NAME when it carries one, else "Tema". Geometry comes from
+ * the header's ART_* constants on geometry headers, else the authored
+ * 128-grid literals. */
+#if defined(MUSE_PIXEL_HAVE_ART) && !defined(MUSE_PIXEL_HAVE_ARTPACKS)
+#ifdef MUSE_PIXEL_ART_GEOMETRY
+#define LG(v, lit) (v)
+#else
+#define LG(v, lit) (lit)
+#endif
+#ifdef ART_PACK_NAME
+#define MUSE_ART_LEGACY_NAME ART_PACK_NAME
+#else
+#define MUSE_ART_LEGACY_NAME "Tema"
+#endif
+static const muse_pixel_artpack_t s_legacy_pack = {
+    .name = MUSE_ART_LEGACY_NAME,
+    .base = ART_BASE, .part = ART_PART,
+    .eye = ART_EYE, .eye_n = ART_EYE_N, .eyew = ART_EYEW, .eyew_n = ART_EYEW_N,
+    .shut = ART_SHUT, .shut_n = ART_SHUT_N, .happy = ART_HAPPY, .happy_n = ART_HAPPY_N,
+    .xs = ART_XS, .xs_n = ART_XS_N, .cheek = ART_CHEEK, .cheek_n = ART_CHEEK_N,
+    .cheek_w = LG(ART_CHEEK_W, 7),
+    .m_smile = ART_M_SMILE, .m_smile_n = ART_M_SMILE_N,
+    .m_o = ART_M_O, .m_o_n = ART_M_O_N,
+    .m_hmm = ART_M_HMM, .m_hmm_n = ART_M_HMM_N,
+    .m_grin = ART_M_GRIN, .m_grin_n = ART_M_GRIN_N,
+    .m_flat = ART_M_FLAT, .m_flat_n = ART_M_FLAT_N,
+    .m_tiny = ART_M_TINY, .m_tiny_n = ART_M_TINY_N,
+    .eye_x0_l = LG(ART_EYE_X0_L, 10), .eye_x0_r = LG(ART_EYE_X0_R, 7),
+    .eye_top_n = LG(ART_EYE_TOP_N, 8), .eye_top_w = LG(ART_EYE_TOP_W, 9),
+    .eye_band = LG(ART_EYE_BAND, 5),
+    .happy_dx = LG(ART_HAPPY_DX, 5), .happy_dy = LG(ART_HAPPY_DY, 1),
+    .xs_dx = LG(ART_XS_DX, 3), .xs_dy = LG(ART_XS_DY, 3),
+    .shut_dx_l = LG(ART_SHUT_DX_L, 8), .shut_dx_r = LG(ART_SHUT_DX_R, 7),
+    .shut_dy = LG(ART_SHUT_DY, 1),
+    .m_smile_dx = LG(ART_M_SMILE_DX, 2), .m_smile_dy = LG(ART_M_SMILE_DY, 1),
+    .m_o_dx = LG(ART_M_O_DX, 2), .m_o_dy = LG(ART_M_O_DY, 1),
+    .m_hmm_dx = LG(ART_M_HMM_DX, 2), .m_hmm_dy = LG(ART_M_HMM_DY, 1),
+    .m_grin_dx = LG(ART_M_GRIN_DX, 3), .m_grin_dy = LG(ART_M_GRIN_DY, 1),
+    .m_flat_dx = LG(ART_M_FLAT_DX, 2), .m_flat_dy = LG(ART_M_FLAT_DY, 0),
+    .m_tiny_dx = LG(ART_M_TINY_DX, 2), .m_tiny_dy = LG(ART_M_TINY_DY, 0),
+};
+#undef LG
+#endif
+
+#if defined(MUSE_PIXEL_HAVE_ARTPACKS)
+#define MUSE_PACK_COUNT MUSE_ARTPACKS_COUNT
+#define MUSE_PACK_AT(i) (MUSE_ARTPACKS[i])
+#elif defined(MUSE_PIXEL_HAVE_ART)
+static const muse_pixel_artpack_t *const s_pack_list[] = { &s_legacy_pack };
+#define MUSE_PACK_COUNT 1
+#define MUSE_PACK_AT(i) (s_pack_list[i])
+#else
+#define MUSE_PACK_COUNT 0
+#define MUSE_PACK_AT(i) ((const muse_pixel_artpack_t *)NULL)
+#endif
+
+static int s_active_idx = -2;   /* -2: default unresolved; -1: Built-in */
+static const muse_pixel_artpack_t *s_active;   /* NULL: Built-in */
+
+static void artpack_resolve(void)
+{
+    if (s_active_idx == -2) {
+        s_active_idx = MUSE_PACK_COUNT > 0 ? 0 : -1;
+        s_active = s_active_idx >= 0 ? MUSE_PACK_AT(s_active_idx) : NULL;
+    }
+}
+
+/* The descriptor the stamp code reads: the active pack, or Built-in's. */
+static const muse_pixel_artpack_t *cur_pack(void)
+{
+    artpack_resolve();
+    return s_active ? s_active : &s_builtin_pack;
+}
+
+int muse_pixel_artpack_count(void)
+{
+    return MUSE_PACK_COUNT;
+}
+
+const char *muse_pixel_artpack_name(int index)
+{
+    return index >= 0 && index < MUSE_PACK_COUNT ? MUSE_PACK_AT(index)->name : NULL;
+}
+
+int muse_pixel_artpack_active(void)
+{
+    artpack_resolve();
+    return s_active_idx;
+}
+
+const char *muse_pixel_artpack_active_name(void)
+{
+    artpack_resolve();
+    return s_active ? s_active->name : MUSE_PIXEL_ARTPACK_BUILTIN_NAME;
+}
+
+bool muse_pixel_artpack_select(int index)
+{
+    if (index == -1) {
+        s_active_idx = -1;
+        s_active = NULL;
+        return true;
+    }
+    if (index < 0 || index >= MUSE_PACK_COUNT) {
+        return false;
+    }
+    s_active_idx = index;
+    s_active = MUSE_PACK_AT(index);
+    return true;
+}
+
+bool muse_pixel_artpack_select_name(const char *name)
+{
+    if (!name) {
+        return false;
+    }
+    if (!strcmp(name, MUSE_PIXEL_ARTPACK_BUILTIN_NAME)) {
+        return muse_pixel_artpack_select(-1);
+    }
+    for (int i = 0; i < MUSE_PACK_COUNT; i++) {
+        if (!strcmp(name, MUSE_PACK_AT(i)->name)) {
+            return muse_pixel_artpack_select(i);
+        }
+    }
+    return false;
+}
+/* ==== /MULTI-ART ==== */
+
+/* ==== PIXEL-ART PATCH: bitmap base composition ====
+ * The polygons' replacement: ART_PART / ART_BASE hold the figure in rest
+ * pose grid coordinates (centre 64, soles 112, unit scale). Sampling runs
+ * through the closed-form inverse of avatar_xf, so the bitmap breathes,
+ * leans and bobs with the same deformation the polygons had; at the rest
+ * pose the inverse is the identity. The arms and the outline pass below
+ * are behaviour-identical to draw_avatar()'s: the outline is a function
+ * of the mask only, so re-running it over the art mask (arms included)
+ * reproduces the outline baked into the bitmap and adds the arm seams. */
+#if defined(MUSE_PIXEL_HAVE_ART) || defined(MUSE_PIXEL_HAVE_ARTPACKS)
+static void art_sample_pos(const avatar_t *j, int x, int y, int *col, int *row)
+{
+    float z = (y + 0.5f + j->hop - j->foot) / j->sy + FIG_H;   /* dy + (bob/sy) * w(dy) */
+    float bs = j->bob / j->sy;
+    float dy;
+    if (z >= FIG_H) {
+        dy = z;                    /* w = 0 below the soles */
+    } else if (z <= bs) {
+        dy = z - bs;               /* w = 1 above the crown */
+    } else {
+        dy = (z - bs) / (1.0f - bs / FIG_H);
+    }
+    float w = clampf((FIG_H - dy) / FIG_H, 0, 1);
+    float dx = (x + 0.5f - j->cx - j->lean * w) / j->sx;
+#ifdef MUSE_PIXEL_ART_GEOMETRY
+    *col = (int)floorf(ART_CX + dx * ART_PX_PER_UNIT);
+    *row = (int)floorf(ART_TOP + dy * ART_PX_PER_UNIT);
+#else
+    *col = (int)floorf(64.0f + dx);
+    *row = (int)floorf(14.0f + dy);
+#endif
+}
+
+static void draw_avatar_art(const avatar_t *j, const limb_t arms[2])
+{
+    memset(s_mask, 0, sizeof(s_mask));
+
+    limb_q_t arm_q[2];
+    for (int i = 0; i < 2; i++) {
+        limb_setup(&arms[i], ARM_RX, ARM_RY, &arm_q[i]);
+    }
+    /* Only rows/columns that can hold the figure are sampled. */
+    int x0 = (int)(j->cx - j->a - 6), x1 = (int)(j->cx + j->a + 6);
+    int y0 = (int)(j->top - 3), y1 = (int)(j->foot - j->hop + 3);
+    for (int i = 0; i < 2; i++) {
+        int lx = (int)(arms[i].x - 11), rx = (int)(arms[i].x + 11);
+        int ty = (int)(arms[i].y - 11), by = (int)(arms[i].y + 11);
+        if (lx < x0) x0 = lx;
+        if (rx > x1) x1 = rx;
+        if (ty < y0) y0 = ty;
+        if (by > y1) y1 = by;
+    }
+    x0 = x0 < 0 ? 0 : x0;
+    y0 = y0 < 0 ? 0 : y0;
+    x1 = x1 >= W ? W - 1 : x1;
+    y1 = y1 >= H ? H - 1 : y1;
+
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            int col, row;
+            art_sample_pos(j, x, y, &col, &row);
+            if ((unsigned)col >= (unsigned)W || (unsigned)row >= (unsigned)H) {
+                continue;
+            }
+            uint8_t part = s_active->part[row * W + col];
+            if (part == M_NONE) {
+                continue;
+            }
+            s_mask[y * W + x] = part;
+            px(x, y, s_active->base[row * W + col]);
+        }
+    }
+
+    /* Arms sit in front of everything: jacket sleeves (as draw_avatar). */
+    for (int y = y0; y <= y1; y++) {
+        int32_t fy = y * ONE + ONE / 2;
+        for (int x = x0; x <= x1; x++) {
+            int32_t fx = x * ONE + ONE / 2;
+            int32_t lx, ly;
+            for (int a = 0; a < 2; a++) {
+                if (in_limb(&arm_q[a], fx, fy, &lx, &ly)) {
+                    s_mask[y * W + x] = M_ARM;
+                    /* The +v end of the ellipse is the hand: a jacket sleeve,
+                     * a cuff, and a round skin-coloured tip like the plush. */
+                    uint8_t c;
+                    if (ly > QF(0.46f)) {
+                        c = (a ? lx : -lx) > QF(0.35f) ? C_SKIND : C_SKIN;
+                    } else if (ly > QF(0.28f)) {
+                        c = C_COATD;
+                    } else {
+                        int32_t nx = ((lx * QF(0.85f)) >> Q) + (a ? QF(0.25f) : -QF(0.25f));
+                        c = coat(nx, (ly * QF(0.8f)) >> Q, x, y);
+                    }
+                    px(x, y, c);
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Hard outline on the silhouette, and seams where parts overlap:
+     * the same pass as draw_avatar(). */
+    static const int8_t N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    for (int y = y0 > 0 ? y0 - 1 : 0; y <= y1 && y < H; y++) {
+        for (int x = x0 > 0 ? x0 - 1 : 0; x <= x1 && x < W; x++) {
+            uint8_t m = s_mask[y * W + x];
+            if (m == M_NONE) {
+                continue;
+            }
+            for (int k = 0; k < 4; k++) {
+                uint8_t n = get_mask(x + N4[k][0], y + N4[k][1]);
+                if (n == m) {
+                    continue;
+                }
+                if (n == M_NONE) {
+                    px(x, y, C_OUT);
+                    break;
+                }
+                if (m == M_ARM && n == M_BODY) {
+                    px(x, y, C_COATD);   /* a sleeve over the jacket: a soft seam */
+                    break;
+                }
+                /* Every edge of the hair gets the same dark line: against the
+                 * body, the face, and where a front lock crosses the back hair. */
+                if (m == M_ARM || ((m == M_HAIR || m == M_BACK) && n == M_BODY) ||
+                    (m == M_HAIR && (n == M_FACE || n == M_BACK))) {
+                    px(x, y, C_OUT);
+                    break;
+                }
+                if (m == M_FACE && n == M_BODY) {
+                    px(x, y, C_SKIND);   /* the soft line under the chin */
+                    break;
+                }
+            }
+        }
+    }
+}
+#endif
+/* ==== /PIXEL-ART PATCH ==== */
+
 static void draw_avatar(const avatar_t *j, const limb_t arms[2])
 {
+#if defined(MUSE_PIXEL_HAVE_ART) || defined(MUSE_PIXEL_HAVE_ARTPACKS)
+    /* MULTI-ART: the base composition comes from the active pack's bitmap. */
+    artpack_resolve();
+    if (s_active) {
+        draw_avatar_art(j, arms);
+        return;
+    }
+#endif
     memset(s_mask, 0, sizeof(s_mask));
     fill_poly(j, BODY_PT, NPT(BODY_PT), M_BODY);
     fill_poly(j, HAIR_PT, NPT(HAIR_PT), M_HAIR);
@@ -948,70 +1339,32 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
 {
     int cx = iround(ex + gx * 1.2f), cy = iround(ey + gy * 1.0f);
     bool mirror = side > 0;
-    int x0 = mirror ? cx - 7 : cx - 10;  /* the 18-wide bitmaps, centred on the iris */
+    const muse_pixel_artpack_t *pk = cur_pack();
+    int x0 = mirror ? cx - pk->eye_x0_r : cx - pk->eye_x0_l;  /* the 18-wide bitmaps, centred on the iris */
 
     if (style == EYES_HAPPY) {
-        static const char *const HAPPY[] = { "...#####...", ".##.....##.", "##.......##" };
-        stamp(HAPPY, 3, iround(ex) - 5, iround(ey) - 1, C_IRIS, C_IRIS);
+        stamp(pk->happy, pk->happy_n, iround(ex) - pk->happy_dx, iround(ey) - pk->happy_dy, C_IRIS, C_IRIS);
         return;
     }
     if (style == EYES_X) {
-        static const char *const XS[] = { "#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#" };
-        stamp(XS, 7, iround(ex) - 3, iround(ey) - 3, C_IRIS, C_IRIS);
+        stamp(pk->xs, pk->xs_n, iround(ex) - pk->xs_dx, iround(ey) - pk->xs_dy, C_IRIS, C_IRIS);
         return;
     }
     if (openness < 0.3f) {
-        static const char *const SHUT[] = { "#...............", ".############...", "...#########...." };
-        stamp_eye(SHUT, 3, iround(ex) - (mirror ? 7 : 8), iround(ey) + 1, false, mirror);
+        stamp_eye(pk->shut, pk->shut_n, iround(ex) - (mirror ? pk->shut_dx_r : pk->shut_dx_l), iround(ey) + pk->shut_dy, false, mirror);
         return;
     }
 
-    static const char *const EYE[] = {
-        ".....#............",
-        ".#....##..........",
-        "..###########.....",
-        ".##############...",
-        "################..",
-        ".##..######ooo##..",
-        ".##..######ooo##..",
-        "..#..#######o###..",
-        "...#.###########..",
-        ".....###########..",
-        ".....##gggggggg#..",
-        "......#ggggggg##..",
-        "......##gggggg#...",
-        ".......##ggg##....",
-        "........#####.....",
-    };
-    static const char *const EYEW[] = {
-        ".....#............",
-        ".#....##..........",
-        "..###########.....",
-        ".##############...",
-        "################..",
-        ".##..######ooo##..",
-        ".##..######ooo##..",
-        "..#..#######o###..",
-        "...#.###########..",
-        ".....###########..",
-        ".....###########..",
-        ".....##gggggggg#..",
-        ".....#ggggggggg#..",
-        "......#ggggggg##..",
-        "......##gggggg#...",
-        ".......##ggg##....",
-        "........#####.....",
-    };
-    const char *const *rows = style == EYES_WIDE ? EYEW : EYE;
-    int n = style == EYES_WIDE ? 17 : 15;
-    int top = cy - (style == EYES_WIDE ? 9 : 8);
+    const char *const *rows = style == EYES_WIDE ? pk->eyew : pk->eye;
+    int n = style == EYES_WIDE ? pk->eyew_n : pk->eye_n;
+    int top = cy - (style == EYES_WIDE ? pk->eye_top_w : pk->eye_top_n);
     /* Lids close from the top: the lid's skin covers the upper rows as
      * openness drops, but the lash band (rows 0..4) is the lid's edge, so
      * it travels down with the lid instead of being erased by it. Draw
      * the iris rows still visible below the lid, then stamp the whole
      * lash band — flick included — at the lid's edge. */
     int skip = iround((1 - openness) * (n - 2));
-    const int band = 5;              /* lash rows at the top of each bitmap */
+    const int band = pk->eye_band;   /* lash rows at the top of each bitmap */
     int first = band + skip;         /* first iris row below the lid */
     if (first < n) {
         stamp_eye(rows + first, n - first, x0, top + first, skip != 0, mirror);
@@ -1021,15 +1374,16 @@ static void draw_eye(float ex, float ey, float openness, eye_style_t style, floa
 
 static void draw_blush(int x, int y, float strength)
 {
-    static const char *const CHEEK[] = { ".#####.", "#######", "#######", ".#####." };
-    for (int j = 0; j < 4; j++) {
-        for (int i = 0; i < 7; i++) {
+    const muse_pixel_artpack_t *pk = cur_pack();
+    const char *const *CHEEK = pk->cheek;
+    for (int j = 0; j < pk->cheek_n; j++) {
+        for (int i = 0; i < pk->cheek_w; i++) {
             if (CHEEK[j][i] != '#') {
                 continue;
             }
             float b = bayer(x + i, y + j);
-            if (b < strength && get_px(x - 3 + i, y + j) == C_SKIN) {
-                px(x - 3 + i, y + j, C_BLUSH);
+            if (b < strength && get_px(x - (pk->cheek_w - 1) / 2 + i, y + j) == C_SKIN) {
+                px(x - (pk->cheek_w - 1) / 2 + i, y + j, C_BLUSH);
             }
         }
     }
@@ -1048,20 +1402,21 @@ typedef enum {
 /* (x, y) is the centre of the mouth line. */
 static void draw_mouth(int x, int y, mouth_t m, float open)
 {
+    const muse_pixel_artpack_t *pk = cur_pack();
     switch (m) {
     case MOUTH_SMILE: {
-        static const char *const S[] = { "#...#", ".###." };
-        stamp(S, 2, x - 2, y - 1, C_MOUTH, C_MOUTH);
+        const char *const *S = pk->m_smile;
+        stamp(S, pk->m_smile_n, x - pk->m_smile_dx, y - pk->m_smile_dy, C_MOUTH, C_MOUTH);
         break;
     }
     case MOUTH_O: {
-        static const char *const S[] = { ".##.", "#oo#", "#oo#", ".##." };
-        stamp(S, 4, x - 2, y - 1, C_MOUTH, C_TONGUE);
+        const char *const *S = pk->m_o;
+        stamp(S, pk->m_o_n, x - pk->m_o_dx, y - pk->m_o_dy, C_MOUTH, C_TONGUE);
         break;
     }
     case MOUTH_HMM: {
-        static const char *const S[] = { "...##", "###.." };
-        stamp(S, 2, x - 2, y - 1, C_MOUTH, C_MOUTH);
+        const char *const *S = pk->m_hmm;
+        stamp(S, pk->m_hmm_n, x - pk->m_hmm_dx, y - pk->m_hmm_dy, C_MOUTH, C_MOUTH);
         break;
     }
     case MOUTH_TALK: {
@@ -1077,19 +1432,19 @@ static void draw_mouth(int x, int y, mouth_t m, float open)
         break;
     }
     case MOUTH_GRIN: {
-        static const char *const S[] = { "#######", ".##o##.", "..###.." };
-        stamp(S, 3, x - 3, y - 1, C_MOUTH, C_TONGUE);
+        const char *const *S = pk->m_grin;
+        stamp(S, pk->m_grin_n, x - pk->m_grin_dx, y - pk->m_grin_dy, C_MOUTH, C_TONGUE);
         break;
     }
     case MOUTH_FLAT: {
-        static const char *const S[] = { "#####" };
-        stamp(S, 1, x - 2, y, C_MOUTH, C_MOUTH);
+        const char *const *S = pk->m_flat;
+        stamp(S, pk->m_flat_n, x - pk->m_flat_dx, y - pk->m_flat_dy, C_MOUTH, C_MOUTH);
         break;
     }
     case MOUTH_TINY: {
         /* Tema's usual mouth: a tiny flat line. */
-        static const char *const S[] = { "####" };
-        stamp(S, 1, x - 2, y, C_MOUTH, C_MOUTH);
+        const char *const *S = pk->m_tiny;
+        stamp(S, pk->m_tiny_n, x - pk->m_tiny_dx, y - pk->m_tiny_dy, C_MOUTH, C_MOUTH);
         break;
     }
     }
