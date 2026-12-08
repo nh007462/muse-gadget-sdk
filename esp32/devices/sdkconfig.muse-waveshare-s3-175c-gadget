@@ -85,3 +85,16 @@ CONFIG_MUSE_AVATAR_SYNC=y
 CONFIG_MUSE_VIDEO=y
 CONFIG_MUSE_AVATAR_ANIMATIONS=y
 CONFIG_MUSE_AVATAR_ANIMATIONS_PACK=""
+
+# Synced from the PC production build's local sdkconfig (2026-12-08):
+# settings the production firmware has always carried locally but
+# which were never committed, so CI builds differed from production.
+# -Os: the PORT10 size-optimization choice.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Production feature set: realtime voice (enabled by the PC build
+# script), the PORT11 compact buffers, the CJK font, and the
+# production default volume.
+CONFIG_MUSE_REALTIME_VOICE=y
+CONFIG_MUSE_HATCH_COMPACT_BUFFERS=y
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_DEFAULT_VOLUME=70
