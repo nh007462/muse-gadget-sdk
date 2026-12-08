@@ -127,7 +127,11 @@ CONFIG_LV_DEF_REFR_PERIOD=33
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # CONFIG_LV_OBJ_STYLE_CACHE is not set
 # CONFIG_LV_THEME_DEFAULT_DARK is not set
-# CONFIG_MUSE_AVATAR_FACE is not set
+# Hayashi decision (2026-12-08): AVATAR_FACE is ENABLED on this
+# device. The face ops also gate the Watch face / Pixel art settings
+# pages, so leaving it off made the multi-art picker unreachable.
+# This intentionally departs from the g3e2dd9c1 parity set above.
+CONFIG_MUSE_AVATAR_FACE=y
 # CONFIG_MUSE_BOOTGUARD is not set
 # CONFIG_MUSE_GADGET_BLE_AUDIO is not set
 # CONFIG_MUSE_STACKS_IN_PSRAM is not set
