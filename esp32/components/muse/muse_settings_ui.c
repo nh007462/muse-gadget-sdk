@@ -2207,6 +2207,10 @@ static void build_face_page(lv_obj_t *tile)
     muse_link_face_label(name, sizeof(name));
     s_face_rows[1] = row(list, NULL, name, &s_face_checks[1], on_face_choice, (void *)(intptr_t)1);
     s_face_avatar_lbl = row_label(s_face_rows[1]);
+    /* The name is the Muse's own and may be CJK: the row font is Latin-only,
+     * so swap in the CJK-aware label font the other screens use, or the name
+     * draws as tofu. tick_face() re-applies this whenever the name changes. */
+    lv_obj_set_style_text_font(s_face_avatar_lbl, muse_lang_label_font(name, lang_font(s_font_label)), 0);
     for (int i = 0; i < 2; i++) {
         lv_obj_set_style_text_color(s_face_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
@@ -2224,6 +2228,7 @@ static void tick_face(void)
     char name[48];
     muse_link_face_label(name, sizeof(name));
     set_text(s_face_avatar_lbl, name);
+    lv_obj_set_style_text_font(s_face_avatar_lbl, muse_lang_label_font(name, lang_font(s_font_label)), 0);
     lv_obj_set_flag(s_face_size, LV_OBJ_FLAG_HIDDEN, !avatar);   /* the avatar face's own option */
     set_text(s_face_size_val, muse_link_face_size_small() ? "Small" : "Large");
 }
