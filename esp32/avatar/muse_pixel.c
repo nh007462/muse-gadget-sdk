@@ -1084,7 +1084,11 @@ static void draw_avatar_art(const avatar_t *j, const limb_t arms[2])
     }
 
     /* Hard outline on the silhouette, and seams where parts overlap:
-     * the same pass as draw_avatar(). */
+     * the same pass as draw_avatar(). Packs with MUSE_PACK_F_OWN_LINES
+     * keep only the silhouette rule: their part seams and inner lines
+     * are the art's own (drawn in the base bitmap) and must not be
+     * repainted over it (Chibi v3, SPEC 7.2). */
+    const bool own_lines = (cur_pack()->flags & MUSE_PACK_F_OWN_LINES) != 0;
     static const int8_t N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
     for (int y = y0 > 0 ? y0 - 1 : 0; y <= y1 && y < H; y++) {
         for (int x = x0 > 0 ? x0 - 1 : 0; x <= x1 && x < W; x++) {
@@ -1100,6 +1104,9 @@ static void draw_avatar_art(const avatar_t *j, const limb_t arms[2])
                 if (n == M_NONE) {
                     px(x, y, C_OUT);
                     break;
+                }
+                if (own_lines) {
+                    continue;   /* keep scanning for a silhouette edge */
                 }
                 if (m == M_ARM && n == M_BODY) {
                     px(x, y, C_COATD);   /* a sleeve over the jacket: a soft seam */
@@ -1801,6 +1808,127 @@ static void draw_mic(const avatar_t *j, const limb_t *arm, float s, float bob)
     }
 }
 
+/* ==== pack prop stamps (Chibi v3, SPEC 7.6) ====
+ * A full-body pack cannot wear the shared ellipse arms - the arm
+ * pass is sized for a face close-up, and on a small full-body figure
+ * it only paints floating sleeve blobs. Instead the pack carries
+ * small hand / hand+mic stamps drawn in the art's own idiom, placed
+ * in the foreground at figure anchors (through avatar_xf, like the
+ * eyes and mouth) with a pose table that translates the shared
+ * avatar's gestures to full-body scale:
+ *   tap / pet reaction - both hands up beside the face, wiggling;
+ *   listening          - both hands up beside the face, still;
+ *   thinking           - one hand to the chin;
+ *   thinking + working - both hands tapping at the belly, alternating;
+ *   speaking           - both hands at the waist, small speech bobs;
+ *   singing            - the mic held at the mouth's side with
+ *                        draw_mic's bob (sin(1.8t) * 0.45 * singing),
+ *                        the free hand swaying with the level;
+ *   error              - both hands up beside the face (startled);
+ *   off                - one hand waving while the glow lasts;
+ *   idle / boot / dizzy / sleepy - no props (hands stay in the art).
+ * Opt-in per pack (MUSE_PACK_F_PROPS); packs without the flag never
+ * reach this code and render bit-identically. */
+static uint8_t prop_colour(char ch)
+{
+    switch (ch) {
+    case '#': return C_IRIS;
+    case 'S': return C_SKIN;
+    case 's': return C_SKIND;
+    case 'C': return C_COAT;
+    case 'D': return C_COATD;
+    case 'B': return C_BM;
+    case 'b': return C_BH;
+    case '2': return C_OUT2;
+    case 'W': return C_WHITE;
+    case 'G': return C_IRIS2;
+    default:  return 0xFF;
+    }
+}
+
+static void draw_prop_stamp(const char *const *rows, int n, float cx, float cy, bool mirror)
+{
+    for (int r = 0; r < n; r++) {
+        int len = (int)strlen(rows[r]);
+        int x0 = iround(cx) - len / 2;
+        int y0 = iround(cy) - n / 2;
+        for (int c = 0; c < len; c++) {
+            uint8_t col = prop_colour(rows[r][mirror ? len - 1 - c : c]);
+            if (col != 0xFF) {
+                px(x0 + c, y0 + r, col);
+            }
+        }
+    }
+}
+
+static void draw_pack_props(const muse_pixel_artpack_t *pk, const avatar_t *j,
+                            muse_mode_t mode, float t, float happy, float level,
+                            float singing, float speech_energy, bool working,
+                            float sleepy, float dizzy, float fade)
+{
+    if (!pk->prop_hand) {
+        return;
+    }
+    float lx, ly, rx, ry;
+    avatar_xf(j, -(float)pk->prop_hand_dx, (float)pk->prop_hand_dy, &lx, &ly);
+    avatar_xf(j, (float)pk->prop_hand_dx, (float)pk->prop_hand_dy, &rx, &ry);
+    const char *const *hand = pk->prop_hand;
+    const int hn = pk->prop_hand_n;
+
+    if (mode == MUSE_MODE_OFF) {
+        if (fade > 0.25f) {   /* the wave goodbye */
+            draw_prop_stamp(hand, hn, rx + sinf(t * 5.0f) * 2.0f, ry - 6.0f, true);
+        }
+        return;
+    }
+    if (dizzy > 0.0f || sleepy > 0.3f) {
+        return;
+    }
+    if (happy > 0.5f) {       /* tap / pet: both hands up, wiggling */
+        float w = sinf(t * 14.0f) * 1.5f;
+        draw_prop_stamp(hand, hn, lx + w, ly - fabsf(w), false);
+        draw_prop_stamp(hand, hn, rx - w, ry - fabsf(w), true);
+        return;
+    }
+    switch (mode) {
+    case MUSE_MODE_LISTENING:
+        draw_prop_stamp(hand, hn, lx, ly + 6.0f, false);
+        draw_prop_stamp(hand, hn, rx, ry + 6.0f, true);
+        break;
+    case MUSE_MODE_THINKING:
+        if (working) {        /* belly taps, alternating at 11 Hz */
+            float b = sinf(t * 11.0f) * 1.5f;
+            draw_prop_stamp(hand, hn, lx + 16.0f, ly + 34.0f + b, false);
+            draw_prop_stamp(hand, hn, rx - 16.0f, ry + 34.0f - b, true);
+        } else {              /* one hand to the chin */
+            float cx, cy;
+            avatar_xf(j, 18.0f, 76.0f, &cx, &cy);
+            draw_prop_stamp(hand, hn, cx, cy, true);
+        }
+        break;
+    case MUSE_MODE_SPEAKING:
+        if (singing > 0.02f && pk->prop_mic) {
+            float mx, my;
+            avatar_xf(j, (float)pk->prop_mic_dx, (float)pk->prop_mic_dy, &mx, &my);
+            my += sinf(t * 1.8f) * 0.45f * singing - level * 1.5f * singing;
+            draw_prop_stamp(pk->prop_mic, pk->prop_mic_n, mx, my, false);
+            draw_prop_stamp(hand, hn, lx + 18.0f + sinf(t * 2.2f) * 3.0f * singing,
+                            ly + 30.0f, false);
+        } else {
+            float b = sinf(t * 9.0f) * 1.5f * speech_energy;
+            draw_prop_stamp(hand, hn, lx + 20.0f, ly + 28.0f + b, false);
+            draw_prop_stamp(hand, hn, rx - 20.0f, ry + 28.0f - b, true);
+        }
+        break;
+    case MUSE_MODE_ERROR:
+        draw_prop_stamp(hand, hn, lx, ly - 2.0f, false);
+        draw_prop_stamp(hand, hn, rx, ry - 2.0f, true);
+        break;
+    default:
+        break;
+    }
+}
+
 /* Observability: frames rendered so far, read by the console status
  * (a frozen face shows a counter that stops advancing). */
 static unsigned s_frame_count;
@@ -2206,9 +2334,14 @@ void muse_pixel_render(const muse_pose_t *p)
             ldy = 1;
             rdy = 1;
         }
-        for (int k = -5; k <= 5; k++) {
-            /* Thin and long, a touch lower toward the nose (her sharp look). */
-            int lo = k >= 3 ? 1 : 0, ro = k <= -3 ? 1 : 0;
+        /* Thin and long, a touch lower toward the nose (her sharp look).
+         * A pack may widen the line (brow_hw, Chibi v3 SPEC 7.4); the
+         * slope step scales with it, and brow_hw == 0 keeps the shared
+         * half width 5 with the step at 3, bit-identically. */
+        const int bhw = pk->brow_hw ? pk->brow_hw : 5;
+        const int bth = (bhw * 3 + 2) / 5;
+        for (int k = -bhw; k <= bhw; k++) {
+            int lo = k >= bth ? 1 : 0, ro = k <= -bth ? 1 : 0;
             px(iround(blx) + k, iround(bly) + raise + ldy + lo, C_BROW);
             px(iround(brx) + k, iround(bry) + raise + rdy + ro, C_BROW);
         }
@@ -2251,5 +2384,9 @@ void muse_pixel_render(const muse_pose_t *p)
     }
     if (singing > 0.02f && !(pk->flags & MUSE_PACK_F_NO_ARMS)) {
         draw_mic(&j, &arms[1], singing, sinf(t * 1.8f) * 0.45f * singing);
+    }
+    if (pk->flags & MUSE_PACK_F_PROPS) {
+        draw_pack_props(pk, &j, mode, t, happy, level, singing, speech.energy,
+                        working, sleepy, dizzy, fade);
     }
 }

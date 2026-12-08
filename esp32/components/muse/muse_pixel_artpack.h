@@ -76,6 +76,18 @@ typedef struct {
     int16_t eye_iris_l, eye_iris_r; /* shine columns of the eye bitmaps
                                      * for the mirror repositioning in
                                      * stamp_eye (0 = shared 5 / 15) */
+    /* V3 extension (Chibi pack v3, SPEC section 7): wider procedural
+     * brows and prop stamps. brow_hw == 0 keeps the shared brow half
+     * width 5; the prop tables are NULL unless the pack sets
+     * MUSE_PACK_F_PROPS. The anchors are figure units like the GEO
+     * fields above: the hand anchor is the stamp centre beside the
+     * face (drawn at -dx for the left hand, +dx mirrored for the
+     * right), the mic anchor is the mic stamp's centre. */
+    int16_t brow_hw;            /* brow half width (shared: 5) */
+    const char *const *prop_hand; uint8_t prop_hand_n;
+    const char *const *prop_mic;  uint8_t prop_mic_n;
+    int16_t prop_hand_dx, prop_hand_dy;
+    int16_t prop_mic_dx, prop_mic_dy;
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
@@ -83,6 +95,12 @@ typedef struct {
 #define MUSE_PACK_F_NO_ARMS  0x02   /* no procedural arms (or held mic) over the art */
 #define MUSE_PACK_F_NO_BROWS 0x04   /* no procedural brow lines (brows are in the art) */
 #define MUSE_PACK_F_NO_BLUSH 0x08   /* no dithered blush pass (blush is in the art) */
+#define MUSE_PACK_F_OWN_LINES 0x10  /* outline pass paints the outer silhouette only:
+                                     * the art's own part seams and inner lines stay
+                                     * as drawn (Chibi v3, SPEC 7.2) */
+#define MUSE_PACK_F_PROPS     0x20  /* draw the pack's prop stamps (hand / hand+mic)
+                                     * for the state gestures instead of the ellipse
+                                     * arms (Chibi v3, SPEC 7.6) */
 
 /* The procedural avatar's name in the picker and in the saved setting. */
 #define MUSE_PIXEL_ARTPACK_BUILTIN_NAME "Built-in"
