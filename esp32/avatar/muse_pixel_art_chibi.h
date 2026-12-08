@@ -6,7 +6,10 @@
  * tables; placement geometry is this pack's own (the eye/mouth centre
  * anchors themselves are the renderer's shared constants, and the art
  * was laid out to match them). No spiral tables: the dizzy state uses
- * the X eyes, as for any pack without spiral data.
+ * the X eyes, as for any pack without spiral data. Background: none -
+ * outside the character silhouette the base is C_BG and the part is
+ * M_NONE, exactly as the Tema pack's base, so the renderer's own
+ * background shows there.
  */
 #pragma once
 
