@@ -2035,7 +2035,22 @@ static void draw_verbatim_frame(const muse_pixel_artpack_t *pk,
     if (style == 2) {
         el = pk->veye_happy_l; er = pk->veye_happy_r;
     } else if (style == 3) {
-        el = pk->veye_x_l; er = pk->veye_x_r;
+        /* Dizzy: a pack carrying verbatim spiral tables (v7, SPEC
+         * section 11) draws them at the renderer's latched spiral
+         * phase - the same 4-phase / ~120 ms contract as the shared
+         * path - with the X tables as the fallback for packs without
+         * spirals. The phase is 0 outside a dizzy spell, so ERROR
+         * (which also selects this style) shows the static phase-0
+         * spiral on such packs. Packs without vspiral tables take
+         * the veye_x branch exactly as before. */
+        int ph = s_spiral_phase & 3;
+        if (pk->vspiral_l[ph] && pk->vspiral_r[ph]) {
+            el = pk->vspiral_l[ph]; er = pk->vspiral_r[ph];
+        } else if (pk->vspiral_l[0] && pk->vspiral_r[0]) {
+            el = pk->vspiral_l[0]; er = pk->vspiral_r[0];
+        } else {
+            el = pk->veye_x_l; er = pk->veye_x_r;
+        }
     } else if (style == 1 && open >= 0.5f) {
         el = pk->veye_wide_l; er = pk->veye_wide_r;
     } else if (open >= 0.5f) {

@@ -103,6 +103,14 @@ typedef struct {
     const char *const *veye_happy_l; const char *const *veye_happy_r;
     const char *const *veye_wide_l;  const char *const *veye_wide_r;
     const char *const *veye_x_l;     const char *const *veye_x_r;
+    /* V7 extension (Tema pack v7, SPEC section 11): verbatim spiral
+     * (dizzy) eyes - four phase tables per eye, veye_n rows each,
+     * full eye-rect rectangles in the verbatim alphabet. A verbatim
+     * pack carrying these draws them for the dizzy style at the
+     * renderer's latched spiral phase instead of the veye_x tables;
+     * all NULL (the value in every pack authored before v7) keeps
+     * the X behaviour bit-identically. */
+    const char *const *vspiral_l[4]; const char *const *vspiral_r[4];
     uint8_t veye_n;
     int16_t v_eye_l_x, v_eye_l_y, v_eye_r_x, v_eye_r_y;
     const char *const *vmouth_tiny;  const char *const *vmouth_smile;
