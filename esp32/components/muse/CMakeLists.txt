@@ -200,6 +200,9 @@ if(CONFIG_MUSE_ENABLED)
                                         "MUSE_PIXEL_RING_CACHE=0")
         endif()
     endif()
+    # Round 16: the pristine upstream stock renderer (the Built-in
+    # face muse_pixel.c delegates to when no art pack is selected).
+    list(APPEND srcs "../../avatar/muse_pixel_stock.c")
     if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
         # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
         list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")

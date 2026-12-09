@@ -59,6 +59,7 @@
 #if CONFIG_MUSE_PIXEL_AVATAR
 #include "muse_pixel_avatar.h"
 #endif
+#include "muse_pixel_artpack.h"
 #include "device_key.h"
 #include "wifi_mgr.h"
 #include "wifi_known.h"
@@ -2912,6 +2913,43 @@ static cJSON *command_error(const char *code, const char *message) {
     return result;
 }
 
+#if CONFIG_MUSE_AVATAR_FACE
+/* artpack.list / artpack.select (round 16, SPEC section 19): the
+ * pixel face's art packs, switchable from Muse like from the
+ * gadget's own Pixel art menu. The select path is the menu's own
+ * (muse_settings_ui.c on_pixart_choice): select by name, then save
+ * the active name to NVS. */
+static cJSON *artpack_list_command(void) {
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON *packs = cJSON_AddArrayToObject(result, "packs");
+    cJSON_AddItemToArray(packs, cJSON_CreateString(MUSE_PIXEL_ARTPACK_BUILTIN_NAME));
+    for (int i = 0; i < muse_pixel_artpack_count(); i++) {
+        const char *name = muse_pixel_artpack_name(i);
+        if (name) {
+            cJSON_AddItemToArray(packs, cJSON_CreateString(name));
+        }
+    }
+    cJSON_AddStringToObject(result, "active", muse_pixel_artpack_active_name());
+    return result;
+}
+
+static cJSON *artpack_select_command(cJSON *params) {
+    cJSON *name = params ? cJSON_GetObjectItem(params, "name") : NULL;
+    if (!cJSON_IsString(name) || !name->valuestring || !*name->valuestring) {
+        return command_error("invalid_value", "name is required");
+    }
+    if (!muse_pixel_artpack_select_name(name->valuestring)) {
+        return command_error("invalid_value", "unknown art pack");
+    }
+    muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON_AddStringToObject(result, "active", muse_pixel_artpack_active_name());
+    return result;
+}
+#endif
+
 static char *json_strdup_string(cJSON *params, const char *key) {
     cJSON *item = params ? cJSON_GetObjectItem(params, key) : NULL;
     if (!cJSON_IsString(item) || !item->valuestring || !*item->valuestring) {
@@ -3445,6 +3483,12 @@ static cJSON *on_ws_command(
 #if CONFIG_MUSE_AVATAR_FACE
     if (strcmp(command, "face.set") == 0) {
         return mg_face_command(params, request_id, session_generation);
+    }
+    if (strcmp(command, "artpack.list") == 0) {
+        return artpack_list_command();
+    }
+    if (strcmp(command, "artpack.select") == 0) {
+        return artpack_select_command(params);
     }
 #endif
 #if CONFIG_MUSE_WATCHER_CAMERA || CONFIG_MUSE_P4_CSI_CAMERA || CONFIG_MUSE_MOSAICO_CAMERA

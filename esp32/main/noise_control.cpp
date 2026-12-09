@@ -2284,6 +2284,23 @@ static char *build_register_json(void) {
         add_command(commands, "face.set", face_desc, face_required, face_optional);
         cJSON_AddNumberToObject(cJSON_GetObjectItem(commands, "face.set"), "timeout_ms", 120000);
     }
+
+    add_command(commands, "artpack.list",
+                "List the pixel-art packs compiled into the gadget "
+                "(packs, in menu order, Built-in first) and which one "
+                "is showing (active). Built-in is the stock Muse face.",
+                nullptr, nullptr);
+    {
+        cJSON *artpack_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(artpack_required, "name",
+                              string_param("Pack name, exactly as artpack.list reports it."));
+        add_command(commands, "artpack.select",
+                    "Switch the pixel-art pack by name, exactly like "
+                    "picking it in the gadget's own Pixel art menu; the "
+                    "framing follows the pack and the choice is kept "
+                    "across restarts. Returns the active pack.",
+                    artpack_required, nullptr);
+    }
 #endif
 
 #if CONFIG_MUSE_WASM_APPS

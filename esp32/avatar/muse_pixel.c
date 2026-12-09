@@ -65,6 +65,9 @@
 #define MUSE_PIXEL_HAVE_ARTPACKS 1
 #endif
 
+/* Round 16: the pristine upstream stock renderer (Built-in). */
+#include "muse_pixel_stock.h"
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,7 +169,11 @@ static const uint32_t FIXED[C_COUNT] = {
 static rgb_t s_scheme[5];      /* live, blended: f0..f3, acc */
 static bool s_scheme_init;
 static uint32_t s_background;
-void muse_pixel_set_background(uint32_t rgb) { s_background = rgb & 0xffffff; }
+void muse_pixel_set_background(uint32_t rgb)
+{
+    s_background = rgb & 0xffffff;
+    muse_pixel_stock_set_background(rgb);
+}
 static uint16_t s_pal[C_COUNT];
 static uint16_t s_pal_dim[C_COUNT];
 
@@ -174,6 +181,7 @@ static uint8_t s_fb[W * H];
 static uint8_t s_mask[W * H];
 static uint16_t s_fb565[W * H];
 static bool s_use_rgb565;
+static bool s_stock_frame;   /* the last frame was the stock renderer's (Built-in) */
 
 static const uint8_t BAYER4[4][4] = {
     { 0, 8, 2, 10 },
@@ -337,6 +345,11 @@ static inline uint16_t dim565(uint16_t c)
  * cell store (get_px), so the stock implementation applies verbatim. */
 uint16_t muse_pixel_cell_rgb565(int x, int y)
 {
+    if (s_stock_frame) {
+        return ((unsigned)x < W && (unsigned)y < H)
+                   ? muse_pixel_stock_cell_rgb565(x >> 1, y >> 1)
+                   : s_pal[C_BG];
+    }
     if (s_use_rgb565) {
         return ((unsigned)x < W && (unsigned)y < H) ? s_fb565[y * W + x] : s_pal[C_BG];
     }
@@ -1715,6 +1728,29 @@ void muse_pixel_set_size(int px)
 
 void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int y1)
 {
+    if (s_stock_frame) {
+        /* Built-in (round 16): the frame is the stock renderer's
+         * 64x64 grid blown up by exactly 2; the block-edge shade
+         * follows the same map rule as the palette path below. */
+        int n = x1 - x0 + 1;
+        const uint8_t *xmap = &s_map[x0];
+        for (int y = y0; y <= y1; y++, dst += stride_px) {
+            uint8_t m = s_map[y];
+            int sy = (m & 0x7f) >> 1;
+            if (m & 0x80) {
+                for (int i = 0; i < n; i++) {
+                    dst[i] = dim565(muse_pixel_stock_cell_rgb565((xmap[i] & 0x7f) >> 1, sy));
+                }
+            } else {
+                for (int i = 0; i < n; i++) {
+                    uint8_t xm = xmap[i];
+                    uint16_t c = muse_pixel_stock_cell_rgb565((xm & 0x7f) >> 1, sy);
+                    dst[i] = (xm & 0x80) ? dim565(c) : c;
+                }
+            }
+        }
+        return;
+    }
     int n = x1 - x0 + 1;
     const uint8_t *xmap = &s_map[x0];
     const uint16_t *prev = NULL;
@@ -2575,6 +2611,17 @@ void muse_pixel_render(const muse_pose_t *p)
 {
     static muse_speaking_t speech;
     s_frame_count++;
+    /* Round 16 (SPEC 19.3): Built-in is the pristine upstream stock
+     * renderer, which owns its whole animation state; delegate
+     * before any of this file's state moves. Pack frames clear the
+     * flag and take the shared path below, untouched. */
+    artpack_resolve();
+    if (!s_active) {
+        muse_pixel_stock_render(p);
+        s_stock_frame = true;
+        return;
+    }
+    s_stock_frame = false;
     static bool s_luts;
     if (!s_luts) {
         init_luts();
