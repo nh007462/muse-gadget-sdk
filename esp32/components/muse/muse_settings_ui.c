@@ -2209,18 +2209,11 @@ static void build_face_page(lv_obj_t *tile)
     lv_obj_t *list;
     s_facep = page(tile, "Watch face", true, &list);
     s_face_rows[0] = row(list, NULL, "Pixel Muse", &s_face_checks[0], on_face_choice, (void *)(intptr_t)0);
-    char name[48];
-    muse_link_face_label(name, sizeof(name));
-    s_face_rows[1] = row(list, NULL, name, &s_face_checks[1], on_face_choice, (void *)(intptr_t)1);
-    s_face_avatar_lbl = row_label(s_face_rows[1]);
-    /* The name is the Muse's own and may be CJK: the row font is Latin-only,
-     * so swap in the CJK-aware label font the other screens use, or the name
-     * draws as tofu. tick_face() re-applies this whenever the name changes. */
-    lv_obj_set_style_text_font(s_face_avatar_lbl, muse_lang_label_font(name, lang_font(s_font_label)), 0);
-    for (int i = 0; i < 2; i++) {
-        lv_obj_set_style_text_color(s_face_checks[i], lv_color_hex(COLOR_ACCENT), 0);
-    }
-    s_face_size = row(list, NULL, "Size", &s_face_size_val, on_face_size, NULL);
+    /* Round 28: the standalone avatar face is removed from the picker -
+     * Pixel Muse is the only face; its art is chosen on the Pixel art
+     * row below. The avatar row and its Size row are no longer created
+     * (their statics stay NULL; tick_face guards every use). */
+    lv_obj_set_style_text_color(s_face_checks[0], lv_color_hex(COLOR_ACCENT), 0);
     s_face_art = row(list, NULL, "Pixel art", &s_face_art_val, on_face_art, NULL);
 }
 
@@ -2231,13 +2224,19 @@ static void tick_face(void)
     }
     bool avatar = muse_link_face_avatar_picked();
     set_text(s_face_checks[0], avatar ? "" : LV_SYMBOL_OK);
-    set_text(s_face_checks[1], avatar ? LV_SYMBOL_OK : "");
-    char name[48];
-    muse_link_face_label(name, sizeof(name));
-    set_text(s_face_avatar_lbl, name);
-    lv_obj_set_style_text_font(s_face_avatar_lbl, muse_lang_label_font(name, lang_font(s_font_label)), 0);
-    lv_obj_set_flag(s_face_size, LV_OBJ_FLAG_HIDDEN, !avatar);   /* the avatar face's own option */
-    set_text(s_face_size_val, muse_link_face_size_small() ? "Small" : "Large");
+    if (s_face_checks[1]) {   /* Round 28: avatar row no longer created */
+        set_text(s_face_checks[1], avatar ? LV_SYMBOL_OK : "");
+    }
+    if (s_face_avatar_lbl) {
+        char name[48];
+        muse_link_face_label(name, sizeof(name));
+        set_text(s_face_avatar_lbl, name);
+        lv_obj_set_style_text_font(s_face_avatar_lbl, muse_lang_label_font(name, lang_font(s_font_label)), 0);
+    }
+    if (s_face_size) {   /* Round 28: Size row no longer created */
+        lv_obj_set_flag(s_face_size, LV_OBJ_FLAG_HIDDEN, !avatar);
+        set_text(s_face_size_val, muse_link_face_size_small() ? "Small" : "Large");
+    }
     lv_obj_set_flag(s_face_art, LV_OBJ_FLAG_HIDDEN, avatar);   /* the pixel face's own option */
     set_text(s_face_art_val, muse_pixel_artpack_active_name());
 }

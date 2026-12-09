@@ -1197,6 +1197,9 @@ void mg_face_pick(bool avatar)
     /* From any task (Settings runs on LVGL's, whose stack may be in PSRAM):
      * the pick changes now, its NVS write and drawing happen on the face's
      * worker. */
+    /* Round 28: the standalone avatar face is removed; every pick lands
+     * on the pixel face. */
+    avatar = false;
     face_pick_t pick = avatar ? FACE_PICK_AVATAR : FACE_PICK_PIXEL;
     taskENTER_CRITICAL(&s_mux);
     s_pick = pick;
