@@ -871,6 +871,7 @@ static const muse_pixel_artpack_t s_builtin_pack = {
     .m_smile_dx = 2, .m_smile_dy = 1, .m_o_dx = 2, .m_o_dy = 1,
     .m_hmm_dx = 2, .m_hmm_dy = 1, .m_grin_dx = 3, .m_grin_dy = 1,
     .m_flat_dx = 2, .m_flat_dy = 0, .m_tiny_dx = 2, .m_tiny_dy = 0,
+    .pack_hash = 0xE2F750F7,   /* FNV-1a over the BI_* tables above */
 };
 
 /* The generated header's set as a pack: the legacy single-pack form,
@@ -969,6 +970,22 @@ int muse_pixel_artpack_count(void)
 const char *muse_pixel_artpack_name(int index)
 {
     return index >= 0 && index < MUSE_PACK_COUNT ? MUSE_PACK_AT(index)->name : NULL;
+}
+
+/* Round 24: content hash of a pack's canonical art data (descriptor
+ * .pack_hash, baked at generation time). index -1 = Built-in. */
+uint32_t muse_pixel_artpack_hash(int index)
+{
+    if (index == -1) {
+        return s_builtin_pack.pack_hash;
+    }
+    return index >= 0 && index < MUSE_PACK_COUNT ? MUSE_PACK_AT(index)->pack_hash : 0;
+}
+
+uint32_t muse_pixel_artpack_active_hash(void)
+{
+    artpack_resolve();
+    return s_active ? s_active->pack_hash : s_builtin_pack.pack_hash;
 }
 
 int muse_pixel_artpack_active(void)

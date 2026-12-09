@@ -2919,18 +2919,37 @@ static cJSON *command_error(const char *code, const char *message) {
  * gadget's own Pixel art menu. The select path is the menu's own
  * (muse_settings_ui.c on_pixart_choice): select by name, then save
  * the active name to NVS. */
+static void artpack_add_pack(cJSON *packs, const char *name, uint32_t hash) {
+    cJSON *p = cJSON_CreateObject();
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08x", (unsigned)hash);
+    cJSON_AddStringToObject(p, "name", name);
+    cJSON_AddStringToObject(p, "hash", hex);
+    cJSON_AddItemToArray(packs, p);
+}
+
+/* The reply data rides in "payload": the WS result envelope
+ * (wrap_result_json in noise_control.cpp) forwards only "ok",
+ * "payload" and the error message to the host - any other
+ * top-level keys are dropped. Round 16 put packs/active at the
+ * top level and the host never saw them. */
 static cJSON *artpack_list_command(void) {
     cJSON *result = cJSON_CreateObject();
     cJSON_AddBoolToObject(result, "ok", true);
-    cJSON *packs = cJSON_AddArrayToObject(result, "packs");
-    cJSON_AddItemToArray(packs, cJSON_CreateString(MUSE_PIXEL_ARTPACK_BUILTIN_NAME));
+    cJSON *payload = cJSON_AddObjectToObject(result, "payload");
+    cJSON *packs = cJSON_AddArrayToObject(payload, "packs");
+    artpack_add_pack(packs, MUSE_PIXEL_ARTPACK_BUILTIN_NAME,
+                     muse_pixel_artpack_hash(-1));
     for (int i = 0; i < muse_pixel_artpack_count(); i++) {
         const char *name = muse_pixel_artpack_name(i);
         if (name) {
-            cJSON_AddItemToArray(packs, cJSON_CreateString(name));
+            artpack_add_pack(packs, name, muse_pixel_artpack_hash(i));
         }
     }
-    cJSON_AddStringToObject(result, "active", muse_pixel_artpack_active_name());
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08x", (unsigned)muse_pixel_artpack_active_hash());
+    cJSON_AddStringToObject(payload, "active", muse_pixel_artpack_active_name());
+    cJSON_AddStringToObject(payload, "active_hash", hex);
     return result;
 }
 
@@ -2945,7 +2964,11 @@ static cJSON *artpack_select_command(cJSON *params) {
     muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
     cJSON *result = cJSON_CreateObject();
     cJSON_AddBoolToObject(result, "ok", true);
-    cJSON_AddStringToObject(result, "active", muse_pixel_artpack_active_name());
+    cJSON *payload = cJSON_AddObjectToObject(result, "payload");
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08x", (unsigned)muse_pixel_artpack_active_hash());
+    cJSON_AddStringToObject(payload, "active", muse_pixel_artpack_active_name());
+    cJSON_AddStringToObject(payload, "hash", hex);
     return result;
 }
 #endif

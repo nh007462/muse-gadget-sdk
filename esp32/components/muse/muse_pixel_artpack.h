@@ -192,6 +192,15 @@ typedef struct {
     uint8_t brow_lx, brow_rx, brow_ly;
     uint8_t brow_lw, brow_rw, brow_ph;
     uint8_t hand_ear_lx, hand_ear_rx, hand_ear_ly;
+    /* Round-24 extension (SPEC section 20): content hash of the
+     * pack's canonical art data (FNV-1a 32 over the base grid, part
+     * map, every part table, hair mask and framing, in the order
+     * documented in the pixel-avatar repo's DESIGN.md section 9),
+     * baked in at generation time so the displayed pack is
+     * identifiable from Muse by name + hash (artpack.list /
+     * artpack.select report it). 0 on packs authored before this
+     * extension. */
+    uint32_t pack_hash;
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */
@@ -219,6 +228,8 @@ typedef struct {
 int         muse_pixel_artpack_count(void);            /* registered packs (Built-in apart) */
 const char *muse_pixel_artpack_name(int index);        /* NULL when out of range */
 int         muse_pixel_artpack_active(void);           /* active pack index, -1 = Built-in */
+uint32_t    muse_pixel_artpack_hash(int index);        /* pack content hash, -1 = Built-in (round 24) */
+uint32_t    muse_pixel_artpack_active_hash(void);      /* active pack's content hash (round 24) */
 const char *muse_pixel_artpack_active_name(void);      /* pack name, or "Built-in" */
 bool        muse_pixel_artpack_select(int index);      /* -1 selects Built-in */
 bool        muse_pixel_artpack_select_name(const char *name);
