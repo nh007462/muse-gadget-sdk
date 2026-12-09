@@ -55,6 +55,22 @@ static const uint16_t TEMA_PROP_HAND_565[132] = { 0 };
 
 static const uint16_t TEMA_PROP_MIC_565[576] = { 0 };
 
+/* Round-15 expression brow overlays (SPEC section 18),
+ * decoded from the Dot Space vbrow_* stamps (stamps10
+ * palettes) from the fresh pull of 2026-12-09T08:06:40Z.
+ * 0xF81F = transparent. */
+static const uint16_t TEMA_BROW_HAPPY_L[250] = { 0 };
+static const uint16_t TEMA_BROW_HAPPY_R[230] = { 0 };
+static const uint16_t TEMA_BROW_SURPRISED_L[250] = { 0 };
+static const uint16_t TEMA_BROW_SURPRISED_R[230] = { 0 };
+static const uint16_t TEMA_BROW_THINKING_L[250] = { 0 };
+static const uint16_t TEMA_BROW_THINKING_R[230] = { 0 };
+/* Round-15 hair-on-top rule: figure-space hair mask
+ * of the Tema base. 1 = hair (tones 0x7CD3/0x6C10 plus
+ * the 0x0000 outline cells 8-connected to them,
+ * rows 0..69). */
+static const uint8_t TEMA_HAIR_MASK[128 * 128] = { 0 };
+
 static const muse_pixel_artpack_t MUSE_ART_TEMA = {
     .name = "Tema",
     .base = TEMA_PART,
@@ -106,6 +122,16 @@ static const muse_pixel_artpack_t MUSE_ART_TEMA = {
     .eye_dark_rgb565 = 0x0000,
     .eye_green_rgb565 = 0xD712,
     .frame_px = 384, .frame_y = 24,
+    .brow_happy_l = TEMA_BROW_HAPPY_L,
+    .brow_happy_r = TEMA_BROW_HAPPY_R,
+    .brow_surprised_l = TEMA_BROW_SURPRISED_L,
+    .brow_surprised_r = TEMA_BROW_SURPRISED_R,
+    .brow_thinking_l = TEMA_BROW_THINKING_L,
+    .brow_thinking_r = TEMA_BROW_THINKING_R,
+    .hair_mask = TEMA_HAIR_MASK,
+    .brow_lx = 34, .brow_rx = 71, .brow_ly = 52,
+    .brow_lw = 25, .brow_rw = 23, .brow_ph = 10,
+    .hand_ear_lx = 15, .hand_ear_rx = 101, .hand_ear_ly = 61,
 };
 
 #endif

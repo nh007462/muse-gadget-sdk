@@ -174,6 +174,24 @@ typedef struct {
      * face pack keeps the UI's face layout. */
     int16_t frame_px;
     int16_t frame_y;
+    /* Round-15 extension (SPEC section 18): expression brow overlays
+     * for RGB565 packs. The brow_* tables are brow_lw / brow_rw by
+     * brow_ph RGB565 stamps (0xF81F = transparent) blitted over the
+     * base at (brow_lx, brow_ly) / (brow_rx, brow_ly) in figure
+     * coordinates for the states the renderer pairs them with
+     * (happy / thinking / wide-eyed / error). hair_mask is a W*H
+     * figure-space mask (1 = hair): raised brows (surprised) never
+     * paint over hair cells. hand_ear_* are the listening hand
+     * anchors (hands at the ears); hand_ear_ly == 0 keeps the
+     * hand_face anchors. All NULL/0 on every pack authored before
+     * this extension, which then renders bit-identically. */
+    const uint16_t *brow_happy_l;     const uint16_t *brow_happy_r;
+    const uint16_t *brow_surprised_l; const uint16_t *brow_surprised_r;
+    const uint16_t *brow_thinking_l;  const uint16_t *brow_thinking_r;
+    const uint8_t *hair_mask;         /* W*H figure space, 1 = hair */
+    uint8_t brow_lx, brow_rx, brow_ly;
+    uint8_t brow_lw, brow_rw, brow_ph;
+    uint8_t hand_ear_lx, hand_ear_rx, hand_ear_ly;
 } muse_pixel_artpack_t;
 
 /* muse_pixel_artpack_t.flags bits. */

@@ -2107,6 +2107,70 @@ static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy
     }
 }
 
+/* Round-15 expression brow overlays (SPEC section 18). Pairing
+ * (his rule): the surprised brows belong to wide-open eyes and to
+ * the ERROR "!" state; happy brows to the tap-happy expression;
+ * thinking brows to the thinking state. Raised brows obey the
+ * hair-on-top rule: a stamp cell whose figure-space base pixel is
+ * hair is skipped, so the hair renders over the brow. */
+static void blit_brow_hairclip(const muse_pixel_artpack_t *pk,
+                               const uint16_t *src, int x0, int y0,
+                               int w, int h, int ox, int oy)
+{
+    if (!src || !pk->hair_mask) {
+        return;
+    }
+    for (int r = 0; r < h; r++) {
+        for (int c = 0; c < w; c++) {
+            uint16_t v = src[r * w + c];
+            if (v == RGB565_TRANSPARENT) {
+                continue;
+            }
+            int fx = x0 + c - ox, fy = y0 + r - oy;
+            if (fx >= 0 && fx < W && fy >= 0 && fy < H &&
+                pk->hair_mask[fy * W + fx]) {
+                continue;
+            }
+            px565(x0 + c, y0 + r, v);
+        }
+    }
+}
+
+static void draw_brows_overlay565(const muse_pixel_artpack_t *pk,
+                                  int ox, int oy, muse_mode_t mode,
+                                  eye_style_t style, float happy,
+                                  int working)
+{
+    const uint16_t *bl = NULL, *br = NULL;
+    int raised = 0;
+    if (!pk->brow_happy_l) {
+        return;
+    }
+    if (happy > 0.2f) {
+        bl = pk->brow_happy_l; br = pk->brow_happy_r;
+    } else if (mode == MUSE_MODE_ERROR) {
+        bl = pk->brow_surprised_l; br = pk->brow_surprised_r; raised = 1;
+    } else if (style == EYES_WIDE) {
+        bl = pk->brow_surprised_l; br = pk->brow_surprised_r; raised = 1;
+    } else if (mode == MUSE_MODE_THINKING && !working) {
+        bl = pk->brow_thinking_l; br = pk->brow_thinking_r;
+    }
+    if (!bl || !br) {
+        return;
+    }
+    if (raised) {
+        blit_brow_hairclip(pk, bl, pk->brow_lx + ox, pk->brow_ly + oy,
+                           pk->brow_lw, pk->brow_ph, ox, oy);
+        blit_brow_hairclip(pk, br, pk->brow_rx + ox, pk->brow_ly + oy,
+                           pk->brow_rw, pk->brow_ph, ox, oy);
+        return;
+    }
+    blit_rect565(bl, pk->brow_lx + ox, pk->brow_ly + oy,
+                 pk->brow_lw, pk->brow_ph, false);
+    blit_rect565(br, pk->brow_rx + ox, pk->brow_ly + oy,
+                 pk->brow_rw, pk->brow_ph, false);
+}
+
 static void draw_pack_props565(const muse_pixel_artpack_t *pk, int ox, int oy,
                                muse_mode_t mode, float t, float happy, float level,
                                float singing, float speech_energy, bool working,
@@ -2140,8 +2204,17 @@ static void draw_pack_props565(const muse_pixel_artpack_t *pk, int ox, int oy,
     switch (mode) {
     case MUSE_MODE_LISTENING: {
         int b = iround(sinf(t * 3.0f) * 1.0f);
-        blit_rect565(hand, pk->hand_face_lx + ox, pk->hand_face_ly + oy + 4 + b, hw, hh, false);
-        blit_rect565(hand, pk->hand_face_rx + ox, pk->hand_face_ry + oy + 4 + b, hw, hh, true);
+        /* Round 15 (SPEC section 18): packs carrying ear
+         * anchors put both hands at the ears (approved
+         * positions, +/-1 bob kept); other packs keep the
+         * face anchors. */
+        if (pk->hand_ear_ly) {
+            blit_rect565(hand, pk->hand_ear_lx + ox, pk->hand_ear_ly + oy + b, hw, hh, false);
+            blit_rect565(hand, pk->hand_ear_rx + ox, pk->hand_ear_ly + oy + b, hw, hh, true);
+        } else {
+            blit_rect565(hand, pk->hand_face_lx + ox, pk->hand_face_ly + oy + 4 + b, hw, hh, false);
+            blit_rect565(hand, pk->hand_face_rx + ox, pk->hand_face_ry + oy + 4 + b, hw, hh, true);
+        }
         break;
     }
     case MUSE_MODE_THINKING:
@@ -2920,6 +2993,7 @@ void muse_pixel_render(const muse_pose_t *p)
 
         draw_eyes_overlay565(pk, ox, oy, open, style);
         draw_mouth_overlay565(pk, ox, oy, mouth, mouth_open, singing, t);
+        draw_brows_overlay565(pk, ox, oy, mode, style, happy, working);
 
         /* Silhouette-safe foreground/perimeter decorations (skip_mask=true):
          * sparkles, ambient idle twinkles, equalizer bars, music notes,
