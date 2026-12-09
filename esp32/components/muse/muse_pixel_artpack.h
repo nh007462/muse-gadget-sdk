@@ -142,8 +142,14 @@ typedef struct {
     const uint16_t *eye_wide_r;
     const uint16_t *eye_spiral_l[4];   /* 4 phases, same swirl direction both eyes */
     const uint16_t *eye_spiral_r[4];
+    /* Round-27 extension (SPEC section 23): complete open-eye
+     * tables for featureless-base packs. NULL on packs whose base
+     * carries the open eyes (they render bit-identically). */
+    const uint16_t *eye_open_l;
+    const uint16_t *eye_open_r;
     uint8_t mouth_px, mouth_py;        /* mouth rect top-left (grid px) */
     uint8_t mouth_pw, mouth_ph;        /* mouth rect width, height */
+    const uint16_t *mouth_tiny_565;   /* round-27: default mouth (featureless-base packs) */
     const uint16_t *mouth_smile_565;   /* mouth_pw * mouth_ph, 0xF81F = transparent */
     const uint16_t *mouth_grin_565;
     const uint16_t *mouth_o_565;
@@ -185,6 +191,7 @@ typedef struct {
      * anchors (hands at the ears); hand_ear_ly == 0 keeps the
      * hand_face anchors. All NULL/0 on every pack authored before
      * this extension, which then renders bit-identically. */
+    const uint16_t *brow_neutral_l;   const uint16_t *brow_neutral_r;   /* round-27 */
     const uint16_t *brow_happy_l;     const uint16_t *brow_happy_r;
     const uint16_t *brow_surprised_l; const uint16_t *brow_surprised_r;
     const uint16_t *brow_thinking_l;  const uint16_t *brow_thinking_r;

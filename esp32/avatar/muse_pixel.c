@@ -2091,6 +2091,11 @@ static void draw_eyes_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy,
     } else if (style == EYES_WIDE) {
         el = pk->eye_wide_l;
         er = pk->eye_wide_r;
+    } else if (pk->eye_open_l) {
+        /* Round-27 featureless-base packs: the open eyes are a
+         * complete table, not part of the base. */
+        el = pk->eye_open_l;
+        er = pk->eye_open_r;
     }
 
     if (el) {
@@ -2107,7 +2112,8 @@ static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy
     const uint16_t *ov = NULL;
     switch (m) {
     case MOUTH_TINY:
-        return; /* verbatim base mouth */
+        ov = pk->mouth_tiny_565; /* NULL on base-mouth packs: no-op */
+        break;
     case MOUTH_SMILE:
         ov = pk->mouth_smile_565;
         break;
@@ -2140,7 +2146,7 @@ static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy
             } else if (frac < 0.64f) {
                 ov = pk->mouth_smile_565;
             } else {
-                return; /* closed: verbatim tiny mouth */
+                ov = pk->mouth_tiny_565; /* closed phase */
             }
         } else {
             if (open >= 0.27f) {
@@ -2150,7 +2156,7 @@ static void draw_mouth_overlay565(const muse_pixel_artpack_t *pk, int ox, int oy
             } else if (open >= 0.08f) {
                 ov = pk->mouth_smile_565;
             } else {
-                return; /* MOUTH_TINY verbatim */
+                ov = pk->mouth_tiny_565;
             }
         }
         break;
@@ -2196,9 +2202,6 @@ static void draw_brows_overlay565(const muse_pixel_artpack_t *pk,
 {
     const uint16_t *bl = NULL, *br = NULL;
     int raised = 0;
-    if (!pk->brow_happy_l) {
-        return;
-    }
     if (happy > 0.2f) {
         bl = pk->brow_happy_l; br = pk->brow_happy_r;
     } else if (mode == MUSE_MODE_ERROR) {
@@ -2209,7 +2212,14 @@ static void draw_brows_overlay565(const muse_pixel_artpack_t *pk,
         bl = pk->brow_thinking_l; br = pk->brow_thinking_r;
     }
     if (!bl || !br) {
-        return;
+        /* Round-27 featureless-base packs: fall back to the neutral
+         * brows so the face is never browless. Plain blit below (not
+         * hair-clipped): the neutral footprint is the base's own
+         * brow, repainted exactly. */
+        bl = pk->brow_neutral_l; br = pk->brow_neutral_r;
+        if (!bl || !br) {
+            return;
+        }
     }
     if (raised) {
         blit_brow_hairclip(pk, bl, pk->brow_lx + ox, pk->brow_ly + oy,
