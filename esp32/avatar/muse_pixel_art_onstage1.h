@@ -1,8 +1,9 @@
 /* AUTO-GENERATED - DO NOT EDIT.
- * Round 24: TemaOnStage1 ("Luna say maybe" stage outfit),
- * generated from the round-23 verified Space slot-2
- * state (gen_r24_headers.py).
- * Source data: states24/tables24.npz (N1-validated).
+ * Round 26: TemaOnStage1 ("Luna say maybe" stage
+ * outfit), rebuilt from the lossless Space slot-2
+ * editor download (states26/tema_slot2_pc.png) with
+ * brow cover cells + full-rect eye tables
+ * (gen_r26_headers.py). Source: states26/tables26.npz.
  */
 #ifndef MUSE_PIXEL_ART_ONSTAGE_H
 #define MUSE_PIXEL_ART_ONSTAGE_H
@@ -123,7 +124,7 @@ static const muse_pixel_artpack_t MUSE_ART_ONSTAGE1 = {
     .eye_dark_rgb565 = 0x0000,
     .eye_green_rgb565 = 0xD712,
     .frame_px = 376, .frame_y = 20,
-    .pack_hash = 0x3B751A50,
+    .pack_hash = 0x7A000987,
     .brow_happy_l = ONSTAGE_BROW_HAPPY_L,
     .brow_happy_r = ONSTAGE_BROW_HAPPY_R,
     .brow_surprised_l = ONSTAGE_BROW_SURPRISED_L,

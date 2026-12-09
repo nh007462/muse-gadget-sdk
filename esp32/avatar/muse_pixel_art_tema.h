@@ -1,7 +1,8 @@
 /* AUTO-GENERATED - DO NOT EDIT.
- * Round 24: rebuilt from the round-23 verified Space
- * slot-1 state (gen_r24_headers.py).
- * Source data: states24/tables24.npz (N1-validated).
+ * Round 26: rebuilt from the lossless Space slot-1
+ * editor download (states26/tema_slot1_pc.png) with
+ * full-rect eye tables (gen_r26_headers.py).
+ * Source data: states26/tables26.npz.
  */
 #ifndef MUSE_PIXEL_ART_TEMA_H
 #define MUSE_PIXEL_ART_TEMA_H
@@ -122,7 +123,7 @@ static const muse_pixel_artpack_t MUSE_ART_TEMA = {
     .eye_dark_rgb565 = 0x0000,
     .eye_green_rgb565 = 0xD712,
     .frame_px = 384, .frame_y = 24,
-    .pack_hash = 0x0BEBC412,
+    .pack_hash = 0x9CB69369,
     .brow_happy_l = TEMA_BROW_HAPPY_L,
     .brow_happy_r = TEMA_BROW_HAPPY_R,
     .brow_surprised_l = TEMA_BROW_SURPRISED_L,
