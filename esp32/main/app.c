@@ -2915,6 +2915,7 @@ static cJSON *command_error(const char *code, const char *message) {
 }
 
 #if CONFIG_MUSE_AVATAR_FACE
+#include "muse_ui.h"   /* muse_ui_page_name: stage_switch telemetry (round 33) */
 /* artpack.list / artpack.select (round 16, SPEC section 19): the
  * pixel face's art packs, switchable from Muse like from the
  * gadget's own Pixel art menu. The select path is the menu's own
@@ -2985,8 +2986,9 @@ static cJSON *artpack_select_command(cJSON *params) {
  * name saved to NVS), then the greeting as a caption, then the
  * caption clears and the face is back to normal. The sequence runs
  * in its own task; the command answers at once with the target
- * pack and its hash. A talk press (the state mode leaving IDLE)
- * skips the rest of the current stage. */
+ * pack and its hash. Round 33: each line now HOLDS for its full
+ * duration mid-turn too (see stage_hold) - only a fresh talk press
+ * (LISTENING) or power-off cuts a stage short. */
 #define STAGE_TEXT_MAX 256
 #define STAGE_NAME_MAX 48
 #define STAGE_DEFAULT_MS 2500
@@ -3003,30 +3005,102 @@ typedef struct {
 
 static atomic_bool s_stage_running;
 
-static void stage_wait_ms(int ms) {
-    for (int left = ms; left > 0; left -= 50) {
-        if (muse_state_mode(NULL) != MUSE_MODE_IDLE) {
-            return;   /* a talk/turn started: skip ahead */
-        }
-        vTaskDelay(pdMS_TO_TICKS(left < 50 ? left : 50));
+/* Round 33 fix: the round-32 waits skipped ahead whenever the mode
+ * was not IDLE - but stage_switch is invoked mid-turn (the agent is
+ * answering a voice note), when the mode is THINKING, then SPEAKING,
+ * for the whole staging window. Both waits collapsed to a frame or
+ * two and the closing clear wiped the greeting before any line
+ * could be seen: the pack switched and no message ever showed
+ * (Hayashi's on-device verdict, 2026-12-12). A hold now runs its
+ * full duration in every mode but two: LISTENING (the user pressed
+ * to talk - a new turn preempts the staging) and OFF. While a hold
+ * runs, the stage task re-asserts its caption every tick
+ * (muse_state_set_caption only bumps the version on a change, so
+ * this is cheap): a concurrent reply's own caption writes land
+ * between re-asserts and are overwritten within a frame or two -
+ * the staging owns the caption line until it ends, and the reply
+ * path resumes after. The closing clear fires only if the stored
+ * caption is still the stage's own line. */
+static const char *stage_mode_name(muse_mode_t m) {
+    switch (m) {
+        case MUSE_MODE_IDLE: return "IDLE";
+        case MUSE_MODE_LISTENING: return "LISTENING";
+        case MUSE_MODE_THINKING: return "THINKING";
+        case MUSE_MODE_SPEAKING: return "SPEAKING";
+        case MUSE_MODE_OFF: return "OFF";
+        default: return "OTHER";
     }
+}
+
+static uint32_t s_stage_cap_version;
+static char s_stage_cap_buf[MUSE_CAPTION_MAX];
+
+static const char *stage_current_caption(void) {
+    muse_state_caption(s_stage_cap_buf, sizeof(s_stage_cap_buf), &s_stage_cap_version);
+    return s_stage_cap_buf;
+}
+
+/* One telemetry line per stage: the stored caption (what the UI's
+ * update_status renders onto the caption/reply label) read back
+ * after the set, with the mode and the UI page at that moment. */
+static void stage_log_evidence(const char *stage, const char *text) {
+    char page[32];
+    muse_ui_page_name(page, sizeof(page));
+    const char *cur = stage_current_caption();
+    ESP_LOGI(TAG, "stage_switch: %s caption up t=%lldms mode=%s page=%s stored_match=%d",
+             stage, (long long)(esp_timer_get_time() / 1000),
+             stage_mode_name(muse_state_mode(NULL)), page,
+             (cur && strcmp(cur, text) == 0) ? 1 : 0);
+}
+
+static bool stage_hold(const char *text, const char *stage, int ms) {
+    int64_t t0 = esp_timer_get_time();
+    muse_state_set_caption("%s", text);
+    bool logged = false;
+    for (int left = ms; left > 0; left -= 50) {
+        muse_mode_t m = muse_state_mode(NULL);
+        if (m == MUSE_MODE_LISTENING || m == MUSE_MODE_OFF) {
+            ESP_LOGI(TAG, "stage_switch: %s aborted t=%lldms mode=%s (a new turn preempts)",
+                     stage, (long long)(esp_timer_get_time() / 1000), stage_mode_name(m));
+            return false;
+        }
+        muse_state_set_caption("%s", text);   /* re-assert: the staging owns the line */
+        vTaskDelay(pdMS_TO_TICKS(left < 50 ? left : 50));
+        if (!logged && esp_timer_get_time() - t0 >= 150000) {
+            logged = true;
+            stage_log_evidence(stage, text);
+        }
+    }
+    return true;
 }
 
 static void stage_switch_task(void *arg) {
     stage_switch_args_t *a = (stage_switch_args_t *)arg;
+    bool done = true;
     if (a->callout[0]) {
-        muse_state_set_caption("%s", a->callout);
-        stage_wait_ms(a->callout_ms);
+        done = stage_hold(a->callout, "callout", a->callout_ms);
     }
-    if (muse_pixel_artpack_select_name(a->name)) {
-        muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
+    if (done) {
+        if (muse_pixel_artpack_select_name(a->name)) {
+            muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
+        }
+        if (a->greeting[0]) {
+            done = stage_hold(a->greeting, "greeting", a->greeting_ms);
+        }
     }
-    if (a->greeting[0]) {
-        muse_state_set_caption("%s", a->greeting);
-        stage_wait_ms(a->greeting_ms);
+    /* Clear only our own line; a reply caption that landed after
+     * the staging is the voice path's, and stays. */
+    const char *ours = a->greeting[0] ? a->greeting : a->callout;
+    const char *cur = stage_current_caption();
+    if (ours[0] && cur && strcmp(cur, ours) == 0) {
+        muse_state_set_caption("%s", "");
     }
-    muse_state_set_caption("%s", "");
-    ESP_LOGI(TAG, "stage_switch: done -> %s", a->name);
+    char page[32];
+    muse_ui_page_name(page, sizeof(page));
+    ESP_LOGI(TAG, "stage_switch: %s -> %s t=%lldms mode=%s page=%s",
+             done ? "done" : "aborted", a->name,
+             (long long)(esp_timer_get_time() / 1000),
+             stage_mode_name(muse_state_mode(NULL)), page);
     free(a);
     atomic_store(&s_stage_running, false);
     vTaskDelete(NULL);
