@@ -248,7 +248,7 @@ static lv_obj_t *s_talk, *s_aboutp, *s_dev, *s_tests, *s_vib;
 static lv_obj_t *s_passp, *s_pass_lockp;                   /* Passcode and its Lock */
 static lv_obj_t *s_facep;                                   /* Watch face */
 static lv_obj_t *s_pixartp;                                 /* Pixel art (under Watch face) */
-static lv_obj_t *s_pixart_rows[16], *s_pixart_checks[16];   /* Built-in + up to 15 packs */
+static lv_obj_t *s_pixart_rows[16], *s_pixart_checks[16];   /* up to 15 packs (+ Built-in row on pack-less builds) */
 static int s_pixart_n;
 static lv_obj_t *s_about_reset;
 /* Developer mode (muse_settings_developer()): five taps on About's FW
@@ -3496,17 +3496,20 @@ static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
 
 /* ---------- Pixel art (the pixel face's art packs, under Watch face) ---------- */
 
-/* Built-in first, then the packs this build carries (the picker caps at
- * 15). The active row wears the check; a tap switches the renderer's
- * pack at once and saves its name, which is what boot re-applies. */
+/* The packs this build carries (the picker caps at 15); Built-in is
+ * listed only on pack-less builds, as their sole entry (round 30: it
+ * left the registry). The active row wears the check; a tap switches
+ * the renderer's pack at once and saves its name, which is what boot
+ * re-applies. */
 static void tick_pixart(void)
 {
     if (!s_pixartp) {
         return;
     }
     int active = muse_pixel_artpack_active();
+    int off = muse_pixel_artpack_count() > 0 ? 0 : 1;   /* Built-in row offset */
     for (int i = 0; i < s_pixart_n; i++) {
-        set_text(s_pixart_checks[i], i - 1 == active ? LV_SYMBOL_OK : "");
+        set_text(s_pixart_checks[i], i - off == active ? LV_SYMBOL_OK : "");
     }
 }
 
@@ -3526,12 +3529,15 @@ static void build_pixart_page(lv_obj_t *tile)
     if (n > 15) {
         n = 15;
     }
-    s_pixart_n = n + 1;
-    s_pixart_rows[0] = row(list, NULL, MUSE_PIXEL_ARTPACK_BUILTIN_NAME, &s_pixart_checks[0],
-                           on_pixart_choice, (void *)(intptr_t)-1);
+    int off = n > 0 ? 0 : 1;
+    s_pixart_n = n + off;
+    if (off) {
+        s_pixart_rows[0] = row(list, NULL, MUSE_PIXEL_ARTPACK_BUILTIN_NAME, &s_pixart_checks[0],
+                               on_pixart_choice, (void *)(intptr_t)-1);
+    }
     for (int i = 0; i < n; i++) {
-        s_pixart_rows[i + 1] = row(list, NULL, muse_pixel_artpack_name(i), &s_pixart_checks[i + 1],
-                                   on_pixart_choice, (void *)(intptr_t)i);
+        s_pixart_rows[i + off] = row(list, NULL, muse_pixel_artpack_name(i), &s_pixart_checks[i + off],
+                                     on_pixart_choice, (void *)(intptr_t)i);
     }
     for (int i = 0; i < s_pixart_n; i++) {
         lv_obj_set_style_text_color(s_pixart_checks[i], lv_color_hex(COLOR_ACCENT), 0);

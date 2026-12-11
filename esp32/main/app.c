@@ -2938,8 +2938,12 @@ static cJSON *artpack_list_command(void) {
     cJSON_AddBoolToObject(result, "ok", true);
     cJSON *payload = cJSON_AddObjectToObject(result, "payload");
     cJSON *packs = cJSON_AddArrayToObject(payload, "packs");
-    artpack_add_pack(packs, MUSE_PIXEL_ARTPACK_BUILTIN_NAME,
-                     muse_pixel_artpack_hash(-1));
+    /* Round 30: Built-in left the registry; it is listed only when
+     * the build carries no packs, as that build's sole face. */
+    if (muse_pixel_artpack_count() == 0) {
+        artpack_add_pack(packs, MUSE_PIXEL_ARTPACK_BUILTIN_NAME,
+                         muse_pixel_artpack_hash(-1));
+    }
     for (int i = 0; i < muse_pixel_artpack_count(); i++) {
         const char *name = muse_pixel_artpack_name(i);
         if (name) {

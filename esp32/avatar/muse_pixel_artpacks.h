@@ -1,8 +1,9 @@
 /* muse_pixel_artpacks.h - the art packs compiled into this build.
  *
- * Round 29: Kotone pack added (built from Hayashi's slot-8 Space
- * state). Three packs, in artpack.list order after Built-in:
- * Tema, TemaOnStage1, Kotone.
+ * Round 30: Kotone's tables regenerated from Hayashi's clean editor
+ * base; Built-in removed from the registry (Hayashi's decision - it
+ * remains only as the pack-less build's fallback face). The packs,
+ * in artpack.list order: Tema, TemaOnStage1, Kotone.
  */
 #pragma once
 

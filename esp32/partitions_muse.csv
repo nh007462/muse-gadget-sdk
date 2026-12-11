@@ -32,13 +32,23 @@
 # or 7.9 of LC3 at 32 kb/s. Builds without the queue leave it unused. OTA
 # doesn't rewrite the table, so a board updated over the air from an older
 # table has no mg_queue and doesn't offer the queue.
+#
+# Round 30 (2026-12-11, Hayashi): app slots grown 4 MB -> 6 MB so a build
+# carrying the full 15-pack registry fits in EACH slot (a table pack is
+# ~105 KB of tables; the 3-pack build measures ~4.26 MB, so 15 packs
+# project to ~5.5-5.9 MB). nvs/otadata/phy_init keep their offsets and
+# sizes, so settings and the boot selection survive the reflash; the
+# partitions after the slots shift up and apps/files shrink (2 MB -> 1 MB
+# and 4 MB -> 1 MB) to keep the total inside 16 MB, mg_queue keeping
+# ~1.9 MB at the tail. This is a re-flash boundary: a device on the 4 MB
+# table cannot OTA across it.
 nvs,       data, nvs,     0x11000,  0xC000,
 otadata,   data, ota,     0x1D000,  0x2000,
 phy_init,  data, phy,     0x1F000,  0x1000,
-ota_0,     app,  ota_0,   0x20000,  4M,
-ota_1,     app,  ota_1,   0x420000, 4M,
-prod_data, data, 0x40,    0x820000, 0x1000,
-prod_bak,  data, 0x41,    0x821000, 0x1000,
-apps,      data, littlefs, 0x830000, 2M,
-files,     data, littlefs, 0xA30000, 4M,
-mg_queue,  data, 0x4D,    0xE30000, 0x1D0000,
+ota_0,     app,  ota_0,   0x20000,  6M,
+ota_1,     app,  ota_1,   0x620000, 6M,
+prod_data, data, 0x40,    0xC20000, 0x1000,
+prod_bak,  data, 0x41,    0xC21000, 0x1000,
+apps,      data, littlefs, 0xC22000, 1M,
+files,     data, littlefs, 0xD22000, 1M,
+mg_queue,  data, 0x4D,    0xE22000, 0x1DE000,

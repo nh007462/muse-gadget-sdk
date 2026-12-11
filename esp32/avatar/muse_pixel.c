@@ -1014,6 +1014,14 @@ const char *muse_pixel_artpack_active_name(void)
 bool muse_pixel_artpack_select(int index)
 {
     if (index == -1) {
+        /* Round 30 (Hayashi): Built-in left the registry. With packs
+         * compiled in it is no longer selectable; the stock renderer
+         * remains only as the pack-less build's face (count 0), where
+         * -1 stays valid. select_name("Built-in") funnels here, so it
+         * is rejected by the same guard. */
+        if (MUSE_PACK_COUNT > 0) {
+            return false;
+        }
         s_active_idx = -1;
         s_active = NULL;
         return true;
