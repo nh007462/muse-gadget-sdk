@@ -60,6 +60,7 @@
 #include "muse_pixel_avatar.h"
 #endif
 #include "muse_pixel_artpack.h"
+#include "muse_state.h"
 #include "device_key.h"
 #include "wifi_mgr.h"
 #include "wifi_known.h"
@@ -2975,6 +2976,133 @@ static cJSON *artpack_select_command(cJSON *params) {
     cJSON_AddStringToObject(payload, "hash", hex);
     return result;
 }
+
+/* artpack.stage_switch (round 32): the character-switch staging,
+ * played on the gadget itself so each line shows under the right
+ * face: the callout as a state caption (the face's own reply-text
+ * path, muse_state_set_caption) while the outgoing pack is still
+ * up, then the switch by the select path (framing follows, the
+ * name saved to NVS), then the greeting as a caption, then the
+ * caption clears and the face is back to normal. The sequence runs
+ * in its own task; the command answers at once with the target
+ * pack and its hash. A talk press (the state mode leaving IDLE)
+ * skips the rest of the current stage. */
+#define STAGE_TEXT_MAX 256
+#define STAGE_NAME_MAX 48
+#define STAGE_DEFAULT_MS 2500
+#define STAGE_MIN_MS 500
+#define STAGE_MAX_MS 15000
+
+typedef struct {
+    char name[STAGE_NAME_MAX];
+    char callout[STAGE_TEXT_MAX];
+    char greeting[STAGE_TEXT_MAX];
+    int callout_ms;
+    int greeting_ms;
+} stage_switch_args_t;
+
+static atomic_bool s_stage_running;
+
+static void stage_wait_ms(int ms) {
+    for (int left = ms; left > 0; left -= 50) {
+        if (muse_state_mode(NULL) != MUSE_MODE_IDLE) {
+            return;   /* a talk/turn started: skip ahead */
+        }
+        vTaskDelay(pdMS_TO_TICKS(left < 50 ? left : 50));
+    }
+}
+
+static void stage_switch_task(void *arg) {
+    stage_switch_args_t *a = (stage_switch_args_t *)arg;
+    if (a->callout[0]) {
+        muse_state_set_caption("%s", a->callout);
+        stage_wait_ms(a->callout_ms);
+    }
+    if (muse_pixel_artpack_select_name(a->name)) {
+        muse_settings_set_pixel_art(muse_pixel_artpack_active_name());
+    }
+    if (a->greeting[0]) {
+        muse_state_set_caption("%s", a->greeting);
+        stage_wait_ms(a->greeting_ms);
+    }
+    muse_state_set_caption("%s", "");
+    ESP_LOGI(TAG, "stage_switch: done -> %s", a->name);
+    free(a);
+    atomic_store(&s_stage_running, false);
+    vTaskDelete(NULL);
+}
+
+static int stage_ms_param(cJSON *params, const char *key) {
+    cJSON *item = params ? cJSON_GetObjectItem(params, key) : NULL;
+    if (!cJSON_IsNumber(item)) {
+        return STAGE_DEFAULT_MS;
+    }
+    int ms = item->valueint;
+    if (ms < STAGE_MIN_MS) ms = STAGE_MIN_MS;
+    if (ms > STAGE_MAX_MS) ms = STAGE_MAX_MS;
+    return ms;
+}
+
+static void stage_copy_text(char *dst, size_t cap, cJSON *params, const char *key) {
+    cJSON *item = params ? cJSON_GetObjectItem(params, key) : NULL;
+    if (cJSON_IsString(item) && item->valuestring) {
+        strncpy(dst, item->valuestring, cap - 1);
+    }
+    dst[cap - 1] = '\0';
+}
+
+static cJSON *artpack_stage_switch_command(cJSON *params) {
+    cJSON *name = params ? cJSON_GetObjectItem(params, "name") : NULL;
+    if (!cJSON_IsString(name) || !name->valuestring || !*name->valuestring) {
+        return command_error("invalid_value", "name is required");
+    }
+    int target = -1;
+    uint32_t target_hash = 0;
+    for (int i = 0; i < muse_pixel_artpack_count(); i++) {
+        const char *pack = muse_pixel_artpack_name(i);
+        if (pack && strcmp(pack, name->valuestring) == 0) {
+            target = i;
+            target_hash = muse_pixel_artpack_hash(i);
+            break;
+        }
+    }
+    if (target < 0 && muse_pixel_artpack_count() == 0 &&
+        strcmp(name->valuestring, MUSE_PIXEL_ARTPACK_BUILTIN_NAME) == 0) {
+        target = -2;   /* the pack-less build's Built-in face */
+        target_hash = muse_pixel_artpack_hash(-1);
+    }
+    if (target == -1) {
+        return command_error("invalid_value", "unknown art pack");
+    }
+    bool expected = false;
+    if (!atomic_compare_exchange_strong(&s_stage_running, &expected, true)) {
+        return command_error("busy", "a stage switch is already playing");
+    }
+    stage_switch_args_t *a = (stage_switch_args_t *)calloc(1, sizeof(*a));
+    if (!a) {
+        atomic_store(&s_stage_running, false);
+        return command_error("out_of_memory", "failed to allocate");
+    }
+    strncpy(a->name, name->valuestring, sizeof(a->name) - 1);
+    stage_copy_text(a->callout, sizeof(a->callout), params, "callout");
+    stage_copy_text(a->greeting, sizeof(a->greeting), params, "greeting");
+    a->callout_ms = stage_ms_param(params, "callout_ms");
+    a->greeting_ms = stage_ms_param(params, "greeting_ms");
+    if (xTaskCreate(stage_switch_task, "stage_switch", 8192, a, 5, NULL) != pdPASS) {
+        free(a);
+        atomic_store(&s_stage_running, false);
+        return command_error("out_of_memory", "failed to start staging");
+    }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ok", true);
+    cJSON *payload = cJSON_AddObjectToObject(result, "payload");
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08x", (unsigned)target_hash);
+    cJSON_AddStringToObject(payload, "active", name->valuestring);
+    cJSON_AddStringToObject(payload, "hash", hex);
+    cJSON_AddBoolToObject(payload, "staged", true);
+    return result;
+}
 #endif
 
 static char *json_strdup_string(cJSON *params, const char *key) {
@@ -3516,6 +3644,9 @@ static cJSON *on_ws_command(
     }
     if (strcmp(command, "artpack.select") == 0) {
         return artpack_select_command(params);
+    }
+    if (strcmp(command, "artpack.stage_switch") == 0) {
+        return artpack_stage_switch_command(params);
     }
 #endif
 #if CONFIG_MUSE_WATCHER_CAMERA || CONFIG_MUSE_P4_CSI_CAMERA || CONFIG_MUSE_MOSAICO_CAMERA

@@ -1903,7 +1903,7 @@ extern "C" const char muse_device_guide_md[];
     return param;
 }
 
-#if CONFIG_MUSE_BOARD_WXM_WG1200
+#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_AVATAR_FACE
 static cJSON *int_param(const char *description) {
     cJSON *param = cJSON_CreateObject();
     cJSON_AddStringToObject(param, "type", "integer");
@@ -2300,6 +2300,34 @@ static char *build_register_json(void) {
                     "framing follows the pack and the choice is kept "
                     "across restarts. Returns the active pack.",
                     artpack_required, nullptr);
+    }
+    {
+        cJSON *stage_required = cJSON_CreateObject();
+        cJSON_AddItemToObject(stage_required, "name",
+                              string_param("Pack name to switch to, exactly as artpack.list reports it."));
+        cJSON *stage_optional = cJSON_CreateObject();
+        cJSON_AddItemToObject(stage_optional, "callout",
+                              string_param("Line shown under the character now showing, before the switch "
+                                           "(the outgoing character calling to the incoming one)."));
+        cJSON_AddItemToObject(stage_optional, "greeting",
+                              string_param("Line shown under the new character after the switch "
+                                           "(the incoming character's greeting, in her own words)."));
+        cJSON_AddItemToObject(stage_optional, "callout_ms",
+                              int_param("How long the callout shows, in ms: 500 to 15000, default 2500."));
+        cJSON_AddItemToObject(stage_optional, "greeting_ms",
+                              int_param("How long the greeting shows, in ms: 500 to 15000, default 2500."));
+        add_command(commands, "artpack.stage_switch",
+                    "Switch the pixel-art pack with on-screen staging, "
+                    "played by the gadget itself: the callout line "
+                    "appears under the character now showing, then the "
+                    "pack switches (framing follows, kept across "
+                    "restarts), then the greeting line appears under "
+                    "the new character, then the face returns to "
+                    "normal. Use it when a character change should be "
+                    "announced by the characters themselves. Returns "
+                    "the target pack and its hash at once; the staging "
+                    "plays out on the gadget.",
+                    stage_required, stage_optional);
     }
 #endif
 
