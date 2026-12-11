@@ -426,7 +426,25 @@ float muse_extra_sleepy(void)
 {
     int h;
     if (!muse_extra_local_time(&h, NULL)) return 0;
-    return (h >= 23 || h < 6) ? 1.0f : 0.0f;
+    /* R37 (Hayashi, 2026-12-12): Saki keeps her own hours. While her pack
+     * is showing, her night window is 20:00-04:00 instead of the default
+     * 23:00-06:00. Same step shape (hour-granular 0/1) and the same
+     * renderer-side easing either way; the settings cache is updated
+     * synchronously by every pack-switch path, so the window follows the
+     * active pack on the next frame. */
+    const char *pack = muse_settings_pixel_art();
+    bool saki = pack && strcmp(pack, "Saki") == 0;
+    float v = saki ? ((h >= 20 || h < 4) ? 1.0f : 0.0f)
+                   : ((h >= 23 || h < 6) ? 1.0f : 0.0f);
+    static int s_last_key = -1;
+    int key = (saki ? 2 : 0) + (v > 0.5f ? 1 : 0);
+    if (key != s_last_key) {
+        s_last_key = key;
+        ESP_LOGI(TAG, "sleepy: pack=%s window=%s h=%02d -> %.1f",
+                 pack && *pack ? pack : "?", saki ? "20-04" : "23-06",
+                 h, (double)v);
+    }
+    return v;
 }
 
 static void clock_tick(void)
@@ -2674,11 +2692,15 @@ bool muse_extra_console(const char *line)
                             : s_pomo_phase == POMO_WORK ? "work" : "break";
         unsigned pomo_rem = s_pomo_phase == POMO_IDLE ? 0
                             : (unsigned)((s_pomo_remain_ms + 999) / 1000);
-        printf("@extra {\"time_valid\":%s,\"time\":\"%02d:%02d\",\"wx_temp\":%d,\"wx\":\"%s\","
+        const char *pack = muse_settings_pixel_art();
+        bool saki_win = pack && strcmp(pack, "Saki") == 0;
+        printf("@extra {\"time_valid\":%s,\"time\":\"%02d:%02d\",\"pack\":\"%s\",\"sleepy\":%.1f,\"sleep_window\":\"%s\",\"wx_temp\":%d,\"wx\":\"%s\","
                "\"slides\":%d,\"notes\":%d,\"video_playing\":%s,\"mp3\":%d,\"mp3_playing\":%s,"
                "\"face_frames\":%u,\"arena_free\":%u,\"arena_largest\":%u,"
                "\"pomodoro\":\"%s\",\"pomodoro_remain\":%u,\"pomodoro_sets\":%d}\n",
-               tv ? "true" : "false", hh, mm, s_wx_temp, s_wx_text, s_slide_count,
+               tv ? "true" : "false", hh, mm, pack ? pack : "",
+               (double)muse_extra_sleepy(), saki_win ? "20-04" : "23-06",
+               s_wx_temp, s_wx_text, s_slide_count,
                s_notes_count, s_video_playing ? "true" : "false", s_mp3_count,
                s_mp3_playing ? "true" : "false", muse_pixel_frame_count(),
                (unsigned)muse_bigpool_free_total(), (unsigned)muse_bigpool_largest(),

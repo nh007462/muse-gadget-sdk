@@ -48,7 +48,9 @@ bool muse_extra_console(const char *line);
 /* Local time once SNTP has synced; false until then. */
 bool muse_extra_local_time(int *hour, int *minute);
 
-/* 1.0 between 23:00 and 06:00 local, else 0 (0 until the time is known). */
+/* 1.0 in the active pack's night window, else 0 (0 until the time is
+ * known). Default window 23:00-06:00 local; Saki's pack keeps her own
+ * hours, 20:00-04:00 (R37). */
 float muse_extra_sleepy(void);
 
 #ifdef __cplusplus
