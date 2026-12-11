@@ -148,7 +148,7 @@ static const muse_pixel_artpack_t MUSE_ART_TEMA = {
     .hair_mask = TEMA_HAIR_MASK,
     .brow_lx = 34, .brow_rx = 71, .brow_ly = 52,
     .brow_lw = 25, .brow_rw = 23, .brow_ph = 10,
-    .hand_ear_lx = 15, .hand_ear_rx = 101, .hand_ear_ly = 61,
+    .hand_ear_lx = 15, .hand_ear_rx = 101, .hand_ear_ly = 76,
 };
 
 #endif
