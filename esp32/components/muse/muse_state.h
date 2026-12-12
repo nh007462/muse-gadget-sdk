@@ -94,6 +94,18 @@ void muse_state_set_caption(const char *fmt, ...) __attribute__((format(printf, 
 /* Copies the caption if it changed since *version; returns true on change. */
 bool muse_state_caption(char *out, size_t out_len, uint32_t *version);
 
+/* Caption ownership (round 42): while a claim is active, plain
+ * muse_state_set_caption / set_hint writes are dropped (and counted),
+ * so one writer can hold the caption line without a rival overwriting
+ * it between frames — the stage_switch staging is the claimer. The
+ * claim is refreshed by every owned write and lapses shortly after
+ * they stop, so a dead claimer can never mute captions for good.
+ * muse_state_caption_release() ends a claim at once. */
+void muse_state_set_caption_owned(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void muse_state_caption_release(void);
+/* How many plain caption writes a claim has dropped so far. */
+uint32_t muse_state_caption_dropped(void);
+
 /* A transient hint caption: cleared once MUSE_HINT_MS passes. Plain
  * captions (replies, status) never expire; a hint set replaces any
  * caption, and any later plain caption cancels the pending expiry. */

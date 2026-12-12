@@ -3020,7 +3020,16 @@ static atomic_bool s_stage_running;
  * between re-asserts and are overwritten within a frame or two -
  * the staging owns the caption line until it ends, and the reply
  * path resumes after. The closing clear fires only if the stored
- * caption is still the stage's own line. */
+ * caption is still the stage's own line.
+ * Round 42: the re-assert-by-force above made the stored caption
+ * alternate between the stage line and the reply page for the whole
+ * overlap (the reply loop re-writes its page every iteration), and
+ * the UI redrew the label on every flip — the caption flickered
+ * (Hayashi, 2026-12-13). Ownership now lives in muse_state: the
+ * hold writes via muse_state_set_caption_owned, which claims the
+ * caption; rival writes are dropped while the claim stands, so the
+ * line is drawn once and stays. The re-assert remains, but only as
+ * the claim's refresh. */
 static const char *stage_mode_name(muse_mode_t m) {
     switch (m) {
         case MUSE_MODE_IDLE: return "IDLE";
@@ -3055,7 +3064,13 @@ static void stage_log_evidence(const char *stage, const char *text) {
 
 static bool stage_hold(const char *text, const char *stage, int ms) {
     int64_t t0 = esp_timer_get_time();
-    muse_state_set_caption("%s", text);
+    /* Round 42: the hold writes through the OWNED caption setter —
+     * the first write takes the caption claim, each re-assert
+     * refreshes it, and rival writes (the reply loop's per-iteration
+     * page write) are dropped by muse_state instead of alternating
+     * with this line on screen. */
+    muse_state_set_caption_owned("%s", text);
+    uint32_t dropped0 = muse_state_caption_dropped();
     ESP_LOGI(TAG, "stage_switch: %s hold begin t=%lldms target=%dms",
              stage, (long long)(t0 / 1000), ms);
     bool logged = false;
@@ -3065,28 +3080,32 @@ static bool stage_hold(const char *text, const char *stage, int ms) {
         if (m == MUSE_MODE_LISTENING || m == MUSE_MODE_OFF) {
             ESP_LOGI(TAG, "stage_switch: %s aborted t=%lldms mode=%s (a new turn preempts)",
                      stage, (long long)(esp_timer_get_time() / 1000), stage_mode_name(m));
-            ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d aborted=1",
+            ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d dropped=%u aborted=1",
                      stage, (long long)(esp_timer_get_time() / 1000),
-                     (long long)((esp_timer_get_time() - t0) / 1000), overwrites);
+                     (long long)((esp_timer_get_time() - t0) / 1000), overwrites,
+                     (unsigned)(muse_state_caption_dropped() - dropped0));
             return false;
         }
         /* Round 42 telemetry: did a rival writer overwrite our line
          * since the last re-assert? Each hit is one alternation of
-         * the stored caption (the flicker mechanism). */
+         * the stored caption (the flicker mechanism). With the claim
+         * in place this stays 0; the rival's attempts show up in the
+         * dropped count instead. */
         const char *cur = stage_current_caption();
         if (cur && strcmp(cur, text) != 0) {
             overwrites++;
         }
-        muse_state_set_caption("%s", text);   /* re-assert: the staging owns the line */
+        muse_state_set_caption_owned("%s", text);   /* re-assert + refresh the claim */
         vTaskDelay(pdMS_TO_TICKS(left < 50 ? left : 50));
         if (!logged && esp_timer_get_time() - t0 >= 150000) {
             logged = true;
             stage_log_evidence(stage, text);
         }
     }
-    ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d aborted=0",
+    ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d dropped=%u aborted=0",
              stage, (long long)(esp_timer_get_time() / 1000),
-             (long long)((esp_timer_get_time() - t0) / 1000), overwrites);
+             (long long)((esp_timer_get_time() - t0) / 1000), overwrites,
+             (unsigned)(muse_state_caption_dropped() - dropped0));
     return true;
 }
 
@@ -3105,12 +3124,16 @@ static void stage_switch_task(void *arg) {
         }
     }
     /* Clear only our own line; a reply caption that landed after
-     * the staging is the voice path's, and stays. */
+     * the staging is the voice path's, and stays. The clear goes
+     * through the owned setter (a plain write would be dropped by
+     * our own claim), and the claim is then released on every path —
+     * including an abort — so the voice path owns the line again. */
     const char *ours = a->greeting[0] ? a->greeting : a->callout;
     const char *cur = stage_current_caption();
     if (ours[0] && cur && strcmp(cur, ours) == 0) {
-        muse_state_set_caption("%s", "");
+        muse_state_set_caption_owned("%s", "");
     }
+    muse_state_caption_release();
     char page[32];
     muse_ui_page_name(page, sizeof(page));
     ESP_LOGI(TAG, "stage_switch: %s -> %s t=%lldms mode=%s page=%s",

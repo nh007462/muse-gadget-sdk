@@ -57,6 +57,8 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 MUSE_CAPTION_BSS static char s_caption[MUSE_CAPTION_MAX];
 static uint32_t s_caption_version;
 static volatile int64_t s_hint_until_us;   /* hint caption expiry; 0 = none pending */
+static volatile int64_t s_caption_claim_until_us;   /* caption claim expiry; 0 = unclaimed (round 42) */
+static uint32_t s_caption_dropped;                  /* plain writes dropped by a claim (round 42) */
 static SemaphoreHandle_t s_format_lock;
 static EventGroupHandle_t s_wake;
 static volatile int s_page_cols = 16, s_page_lines = 2;
@@ -138,10 +140,30 @@ float muse_state_progress(void)
     return s_progress;
 }
 
+/* How long a caption claim survives the owner's last write (round 42):
+ * the stage task re-asserts every 50 ms, so 600 ms is a wide margin,
+ * and a claim left behind by a dead task mutes rivals for at most
+ * this long. */
+#define MUSE_CAPTION_CLAIM_MS 600
+
 /* Sets the caption and its expiry (0: none) in one step, so a hint's timer
- * can never land on a caption set after it. */
-static void set_caption(int64_t until_us, const char *fmt, va_list ap)
+ * can never land on a caption set after it. Round 42: while a caption
+ * claim is active, a non-owner write is dropped (and counted) before
+ * any formatting work; an owner write refreshes the claim. */
+static void set_caption_ex(int64_t until_us, bool owner, const char *fmt, va_list ap)
 {
+    if (!owner) {
+        portENTER_CRITICAL(&s_lock);
+        bool claimed = s_caption_claim_until_us &&
+                       esp_timer_get_time() <= s_caption_claim_until_us;
+        if (claimed) {
+            s_caption_dropped++;
+        }
+        portEXIT_CRITICAL(&s_lock);
+        if (claimed) {
+            return;
+        }
+    }
     MUSE_CAPTION_BSS static char buf[sizeof(s_caption)];   /* too big for some callers' stacks */
     xSemaphoreTake(s_format_lock, portMAX_DELAY);
     /* A format the screen's language has ("LISTENING %.1fs"), then a caption
@@ -159,8 +181,16 @@ static void set_caption(int64_t until_us, const char *fmt, va_list ap)
         s_caption_version++;
     }
     s_hint_until_us = until_us;
+    if (owner) {
+        s_caption_claim_until_us = esp_timer_get_time() + MUSE_CAPTION_CLAIM_MS * 1000LL;
+    }
     portEXIT_CRITICAL(&s_lock);
     xSemaphoreGive(s_format_lock);
+}
+
+static void set_caption(int64_t until_us, const char *fmt, va_list ap)
+{
+    set_caption_ex(until_us, false, fmt, ap);
 }
 
 void muse_state_set_caption(const char *fmt, ...)
@@ -169,6 +199,29 @@ void muse_state_set_caption(const char *fmt, ...)
     va_start(ap, fmt);
     set_caption(0, fmt, ap);
     va_end(ap);
+}
+
+void muse_state_set_caption_owned(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    set_caption_ex(0, true, fmt, ap);
+    va_end(ap);
+}
+
+void muse_state_caption_release(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_caption_claim_until_us = 0;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t muse_state_caption_dropped(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    uint32_t n = s_caption_dropped;
+    portEXIT_CRITICAL(&s_lock);
+    return n;
 }
 
 static void set_hint(const char *fmt, ...)
