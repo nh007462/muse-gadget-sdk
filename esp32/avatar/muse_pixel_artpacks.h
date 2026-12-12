@@ -2,11 +2,14 @@
  *
  * Round 30: Kotone's tables regenerated from Hayashi's clean editor
  * base; Built-in removed from the registry (Hayashi's decision - it
- * remains only as the pack-less build's fallback face). The packs,
- * in artpack.list order: Tema, TemaOnStage1, Kotone.
+ * remains only as the pack-less build's fallback face).
  *
  * Round 34: Saki pack added (Hayashi's slot-5 Space state).
- * Packs, in artpack.list order: Tema, TemaOnStage1, Kotone, Saki.
+ *
+ * Round 38: all packs rebuilt from the latest Space state + Hayashi's
+ * Downloads/gadget bases (13-row brows); Mao, China, Liliya, Rinami,
+ * Seika and Hiro packs added. Packs, in artpack.list order: Tema,
+ * TemaOnStage1, Kotone, Saki, Mao, China, Liliya, Rinami, Seika, Hiro.
  */
 #pragma once
 
@@ -14,11 +17,23 @@
 #include "muse_pixel_art_onstage1.h"
 #include "muse_pixel_art_kotone.h"
 #include "muse_pixel_art_saki.h"
+#include "muse_pixel_art_mao.h"
+#include "muse_pixel_art_china.h"
+#include "muse_pixel_art_liliya.h"
+#include "muse_pixel_art_rinami.h"
+#include "muse_pixel_art_seika.h"
+#include "muse_pixel_art_hiro.h"
 
 static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_TEMA,
     &MUSE_ART_ONSTAGE1,
     &MUSE_ART_KOTONE,
     &MUSE_ART_SAKI,
+    &MUSE_ART_MAO,
+    &MUSE_ART_CHINA,
+    &MUSE_ART_LILIYA,
+    &MUSE_ART_RINAMI,
+    &MUSE_ART_SEIKA,
+    &MUSE_ART_HIRO,
 };
 #define MUSE_ARTPACKS_COUNT ((int)(sizeof(MUSE_ARTPACKS) / sizeof(MUSE_ARTPACKS[0])))
