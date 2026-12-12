@@ -10,6 +10,11 @@
  * Downloads/gadget bases (13-row brows); Mao, China, Liliya, Rinami,
  * Seika and Hiro packs added. Packs, in artpack.list order: Tema,
  * TemaOnStage1, Kotone, Saki, Mao, China, Liliya, Rinami, Seika, Hiro.
+ *
+ * Round 39: all 15 packs rebuilt from fresh Space pulls + Downloads/
+ * gadget bases; Ume, Sena, Misuzu, Kanae and Tsubame packs added.
+ * Packs, in artpack.list order: Tema, TemaOnStage1, Kotone, Saki, Mao,
+ * China, Liliya, Rinami, Seika, Hiro, Ume, Sena, Misuzu, Kanae, Tsubame.
  */
 #pragma once
 
@@ -23,6 +28,11 @@
 #include "muse_pixel_art_rinami.h"
 #include "muse_pixel_art_seika.h"
 #include "muse_pixel_art_hiro.h"
+#include "muse_pixel_art_ume.h"
+#include "muse_pixel_art_sena.h"
+#include "muse_pixel_art_misuzu.h"
+#include "muse_pixel_art_kanae.h"
+#include "muse_pixel_art_tsubame.h"
 
 static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_TEMA,
@@ -35,5 +45,10 @@ static const muse_pixel_artpack_t *const MUSE_ARTPACKS[] = {
     &MUSE_ART_RINAMI,
     &MUSE_ART_SEIKA,
     &MUSE_ART_HIRO,
+    &MUSE_ART_UME,
+    &MUSE_ART_SENA,
+    &MUSE_ART_MISUZU,
+    &MUSE_ART_KANAE,
+    &MUSE_ART_TSUBAME,
 };
 #define MUSE_ARTPACKS_COUNT ((int)(sizeof(MUSE_ARTPACKS) / sizeof(MUSE_ARTPACKS[0])))
