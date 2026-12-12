@@ -3056,13 +3056,26 @@ static void stage_log_evidence(const char *stage, const char *text) {
 static bool stage_hold(const char *text, const char *stage, int ms) {
     int64_t t0 = esp_timer_get_time();
     muse_state_set_caption("%s", text);
+    ESP_LOGI(TAG, "stage_switch: %s hold begin t=%lldms target=%dms",
+             stage, (long long)(t0 / 1000), ms);
     bool logged = false;
+    int overwrites = 0;
     for (int left = ms; left > 0; left -= 50) {
         muse_mode_t m = muse_state_mode(NULL);
         if (m == MUSE_MODE_LISTENING || m == MUSE_MODE_OFF) {
             ESP_LOGI(TAG, "stage_switch: %s aborted t=%lldms mode=%s (a new turn preempts)",
                      stage, (long long)(esp_timer_get_time() / 1000), stage_mode_name(m));
+            ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d aborted=1",
+                     stage, (long long)(esp_timer_get_time() / 1000),
+                     (long long)((esp_timer_get_time() - t0) / 1000), overwrites);
             return false;
+        }
+        /* Round 42 telemetry: did a rival writer overwrite our line
+         * since the last re-assert? Each hit is one alternation of
+         * the stored caption (the flicker mechanism). */
+        const char *cur = stage_current_caption();
+        if (cur && strcmp(cur, text) != 0) {
+            overwrites++;
         }
         muse_state_set_caption("%s", text);   /* re-assert: the staging owns the line */
         vTaskDelay(pdMS_TO_TICKS(left < 50 ? left : 50));
@@ -3071,6 +3084,9 @@ static bool stage_hold(const char *text, const char *stage, int ms) {
             stage_log_evidence(stage, text);
         }
     }
+    ESP_LOGI(TAG, "stage_switch: %s hold end t=%lldms dur=%lldms overwrites=%d aborted=0",
+             stage, (long long)(esp_timer_get_time() / 1000),
+             (long long)((esp_timer_get_time() - t0) / 1000), overwrites);
     return true;
 }
 
