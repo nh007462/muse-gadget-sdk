@@ -993,6 +993,7 @@ static bool noise_handshake(esp_tls_t *tls, ClientSession &session,
     // therefore an EMPTY NoiseHandshakeMessage3 — which encodes to zero bytes,
     // so the device needs no protobuf writer.
     ConstByteSpan auth_payload;
+    ESP_LOGI(TAG, "mem mark: psram free %u largest %u (noise session established)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     auto msg3 = session.WriteHandshakeMessage3(auth_payload, out_span);
     if (!msg3.ok()) {
         ESP_LOGE(TAG, "WriteHandshakeMessage3 failed: %s", msg3.status().str());

@@ -4830,6 +4830,7 @@ static void on_ws_control_status(const char *status) {
     if (strcmp(status, "ws_connected") == 0) {
         strcpy(s_ui_ws, "up");
         ESP_LOGI(TAG, "control WebSocket connected");
+        ESP_LOGI(TAG, "mem mark: psram free %u largest %u (control ws connected)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         reset_device_rejected_refresh();
 #if CONFIG_HOMEHUB_TUNNEL
         // Control is up, but the data-plane tunnel (multiplexed stream 2) opens

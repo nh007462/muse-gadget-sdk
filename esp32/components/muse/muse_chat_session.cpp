@@ -1298,6 +1298,7 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
     ESP_LOGI(TAG, "TLS in %lld ms%s", (long long)((now_us() - t0) / 1000),
              cfg.client_session ? ", last session offered" : "");
+    muse_bigpool_dump("hatch TLS done");
     tls_resume_keep(c.tls);
 #endif
     int status = ws_upgrade(c.tls, s_vm.vm_id, s_vm.vm_token);
