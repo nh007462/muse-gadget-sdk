@@ -2003,6 +2003,7 @@ static bool can_record(void)
 #define CALL_SPEAKER_LAG_US 120000
 #define CALL_TAIL_US 300000
 #define CALL_END_WAIT_US (20LL * 1000000)   /* hung up: wait this long for the call to wind down */
+#define CONNECT_TIMEOUT_US (10LL * 1000000)   /* round 45: a press not live in this long shows the error */
 #define CALL_RELEASE_US 120000            /* bounded capture lag, as for voice notes */
 
 typedef struct {
@@ -2113,6 +2114,7 @@ static void run_call(bool ptt, size_t waking_chunks)
     muse_state_set_level(0);
     muse_state_set_progress(0);
     muse_state_set_caption("Connecting to Muse...");
+    int64_t connect_since = esp_timer_get_time();   /* round 45: the 10 s budget starts at the press */
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
     /* Hands-free only (#382): the mic stays open while Muse talks; NULL (no
      * AEC, or it couldn't start): half-duplex, as without it. */
@@ -2180,6 +2182,22 @@ static void run_call(bool ptt, size_t waking_chunks)
             c.live = status.live;
             c.server_hold = status.hold;
             if (c.server_hold || (c.release_until && esp_timer_get_time() >= c.release_until)) finish_release(&c);
+        }
+        if (!c.live && !c.hung_up && now - connect_since > CONNECT_TIMEOUT_US) {
+            /* Round 45 (Hayashi's 10 s rule): the connecting view had no
+             * bound — a start can wait unboundedly on the session layer
+             * (whose round-43 retries keep running underneath), and the
+             * call core's own answer timeouts are 30-40 s. Show the error
+             * instead of spinning on "Connecting to Muse...": end the
+             * pending start and leave with the same caption a failed
+             * connect uses. The session's background retries are not
+             * touched, and events are generation-tagged, so a late ENDED
+             * from this start cannot kill the next call. */
+            ESP_LOGW(TAG, "call not live in %d s: CAN'T REACH MUSE", (int)((now - connect_since) / 1000000));
+            muse_voice_call_end();
+            strlcpy(text, "CAN'T REACH MUSE", sizeof(text));
+            ended = true;
+            break;
         }
         bool mic = captured && !c.hung_up && !c.server_hold && c.input_epoch == muse_input_call_epoch();
         if (ptt) mic = mic && capture_window && (c.held || c.release_until) && press == c.press && status.capture;
