@@ -1386,6 +1386,18 @@ static bool ensure_connected(void)
     }
     ESP_LOGW(TAG, "connect failed: %s", err);
     muse_hatch_report(MUSE_HATCH_UNREACHABLE, err);
+    /* Round 43: a failed attempt made for a turn (or an explicit
+     * reconnect) arms the background retry too, so a transient failure
+     * right after a wake — the network not yet settled after the Wi-Fi
+     * rejoin — heals itself while the device stays awake instead of
+     * latching "Can't reach Muse" until the next press. hatch_task's
+     * auto-reconnect branch re-assigns this same deadline in its own
+     * path and keeps owning the backoff doubling, so its behaviour is
+     * unchanged; while resting the task is parked, so this costs no
+     * battery. */
+    if (!s_resting.load()) {
+        s_auto_next_us = now_us() + s_auto_backoff_us;
+    }
     return false;
 }
 
@@ -3270,7 +3282,18 @@ static void handle(const cmd_t &cmd)
             turn_fail("CANCELLED");
         }
         break;
-    case CMD_WAKE:   /* only ends hatch_task's resting wait */
+    case CMD_WAKE:   /* ends hatch_task's resting wait, and re-arms the
+                      * auto-reconnect (round 43): an idle close leaves
+                      * s_auto_next_us at INT64_MAX ("the next turn
+                      * connects"), and a task parked in rest never sees
+                      * the Wi-Fi drop that would clear it, so without
+                      * this a wake after a long rest leaves the voice
+                      * session down — "Can't reach Muse" latched —
+                      * until a turn happens to reconnect it. */
+        if (!s_connected) {
+            s_auto_next_us = 0;
+            s_auto_backoff_us = AUTO_RETRY_MIN_US;
+        }
         break;
 #if CONFIG_MUSE_PHOTO_NOTES
     case CMD_PHOTO:
