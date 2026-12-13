@@ -2183,6 +2183,18 @@ static void run_call(bool ptt, size_t waking_chunks)
             c.server_hold = status.hold;
             if (c.server_hold || (c.release_until && esp_timer_get_time() >= c.release_until)) finish_release(&c);
         }
+        if (!c.live && !c.hung_up && muse_voice_call_buffers_failed()) {
+            /* Round 47: the start's buffer allocation already failed
+             * (muse_call logged "no memory for call buffers"): this
+             * call can never go live, so show the error now instead
+             * of waiting out the round-45 timeout below, which stays
+             * for a start that allocated fine but gets no answer. */
+            ESP_LOGE(TAG, "call buffers unavailable: CAN'T REACH MUSE");
+            muse_voice_call_end();
+            strlcpy(text, "CAN'T REACH MUSE", sizeof(text));
+            ended = true;
+            break;
+        }
         if (!c.live && !c.hung_up && now - connect_since > CONNECT_TIMEOUT_US) {
             /* Round 45 (Hayashi's 10 s rule): the connecting view had no
              * bound — a start can wait unboundedly on the session layer

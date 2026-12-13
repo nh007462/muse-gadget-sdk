@@ -195,16 +195,6 @@ size_t muse_bigpool_largest(void)
     return best;
 }
 
-void muse_bigpool_dump(const char *stage)
-{
-    ESP_LOGI(TAG, "mark %s: psram free %u largest %u; arena free %u largest %u",
-             stage ? stage : "?",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
-             (unsigned)muse_bigpool_free_total(),
-             (unsigned)muse_bigpool_largest());
-}
-
 size_t muse_bigpool_size(void)
 {
     return s_pool_size;

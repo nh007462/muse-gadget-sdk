@@ -63,6 +63,10 @@ typedef enum {
 
 /* Set up, on Wi-Fi and with the session started: a tap can start a call. */
 bool muse_voice_call_ready(void);
+/* Round 47: true when the most recent call-start buffer allocation
+ * failed; run_call checks it to fail fast instead of waiting out the
+ * connect timeout on a call that can never go live. */
+bool muse_voice_call_buffers_failed(void);
 /* Starts a call (a new one each time); MUSE_VOICE_CALL_EV_ENDED always follows. */
 void muse_voice_call_start(void);
 /* Starts a push-to-talk call, held (the press that starts it is the first

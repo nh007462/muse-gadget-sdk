@@ -354,7 +354,6 @@ static bool try_open_stream(const noise_tunnel_emit_t *emit) {
     note_tunnel_rx(now);
     s_last_ping_us = now;
     ESP_LOGI(TAG, "tunnel stream open (stream %d)", TUNNEL_STREAM_ID);
-    ESP_LOGI(TAG, "mem mark: psram free %u largest %u (tunnel stream open)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     return true;
 }
 

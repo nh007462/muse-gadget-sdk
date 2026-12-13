@@ -78,12 +78,12 @@
 
 static const char *TAG = "muse_call";
 
-#define CALL_IN_BYTES (MUSE_VC_MIC_RATE * 2 * 6)      /* 6 s of held audio while a PTT call connects */
+#define CALL_IN_BYTES (MUSE_VC_MIC_RATE * 2 * 4)      /* 4 s of held audio while a PTT call connects (round 47: was 6 s; a connect measures ~1.4 s, and the press-time memory budget cannot carry 6 s) */
 #define HANDS_FREE_IN_BYTES (MUSE_VC_MIC_RATE * 2 * 2) /* 2 s of mic backlog in a hands-free call */
-#define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 5)          /* 5 s of reply waiting for its turn or a release */
+#define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 5 / 2)      /* 2.5 s of reply waiting for its turn or a release (round 47: was 5 s; the two rings were the allocations that fit neither pool at press time) */
 #define PTT_TAIL_MS 1000                              /* quiet after held audio that's still the turn */
 
-#define CALL_OUT_BYTES (MUSE_VC_MIC_RATE * 2 * 4)     /* 4 s of reply */
+#define CALL_OUT_BYTES (MUSE_VC_MIC_RATE * 2 * 3)     /* 3 s of reply (round 47: was 4 s) */
 #define DEC_BYTES (MUSE_VC_LINE_MAX / 4 * 3)          /* one line's audio at 24 kHz */
 #define OUT_SAMPLES (DEC_BYTES / 3 + 2)               /* ... at 16 kHz */
 /* Room for everything one inbound frame can complete: its own body plus a line
@@ -1357,6 +1357,7 @@ static bool begin_call(uint32_t gen)
  * reads before the first call begins - stays allocated in
  * muse_voice_call_init(). The voice-call code itself is unchanged. */
 static bool s_bufs;
+static bool s_bufs_failed;   /* round 47: the last call_bufs_alloc() failed; run_call fails fast on it */
 
 static void call_bufs_free(void)
 {
@@ -1391,14 +1392,21 @@ static bool call_bufs_alloc(void)
         if (!s_out_storage) s_out_storage = static_cast<uint8_t *>(call_alloc(CALL_OUT_BYTES + 1));
         if (s_out_storage) s_out = xStreamBufferCreateStatic(CALL_OUT_BYTES + 1, 1, s_out_storage, &s_out_ctl);
     }
+    /* Round 47: the two reply rings are allocated BEFORE the small
+     * buffers. In the old order the arena filled with the small set
+     * first and the rings — the largest single blocks — fit neither
+     * the arena remainder (48,736 B) nor the heap (largest ~65 KB),
+     * so every call start failed with "no memory for call buffers".
+     * Big-first, the arena serves the whole set except s_pcm. */
+    if (!s_defer.buf) s_defer.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
+    if (!s_wait.buf) s_wait.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
     if (!s_line_buf) s_line_buf = static_cast<char *>(call_alloc(MUSE_VC_LINE_MAX));
     if (!s_caption_text) s_caption_text = static_cast<char *>(call_alloc(MUSE_VC_LINE_MAX));
     if (!s_caption_cues) s_caption_cues = static_cast<uint32_t *>(call_alloc(CUE_COUNT * sizeof(*s_caption_cues)));
     if (!s_dec) s_dec = static_cast<uint8_t *>(call_alloc(MUSE_VC_LINE_MAX));
     if (!s_pcm) s_pcm = static_cast<int16_t *>(call_alloc(OUT_SAMPLES * sizeof(int16_t)));
-    if (!s_defer.buf) s_defer.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
-    if (!s_wait.buf) s_wait.buf = static_cast<int16_t *>(call_alloc(DEFER_SAMPLES * sizeof(int16_t)));
     s_bufs = s_in && s_out && s_line_buf && s_caption_text && s_caption_cues && s_dec && s_pcm && s_defer.buf && s_wait.buf;
+    s_bufs_failed = !s_bufs;
     if (!s_bufs) {
         ESP_LOGE(TAG, "no memory for call buffers (free %u, largest %u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
@@ -1406,6 +1414,11 @@ static bool call_bufs_alloc(void)
         call_bufs_free();
     }
     return s_bufs;
+}
+
+extern "C" bool muse_voice_call_buffers_failed(void)
+{
+    return s_bufs_failed;
 }
 
 bool muse_voice_call_init(void)
@@ -1436,7 +1449,6 @@ bool muse_voice_call_init(void)
     muse_vc_reply_gate_init(s_gate);   /* a press reads it before the first call begins */
     /* PORT2: the large buffers are NOT allocated here; they belong to a
      * call, not to the session (call_bufs_alloc). */
-    muse_bigpool_dump("call init done");
     s_inited = true;
     return true;
 }

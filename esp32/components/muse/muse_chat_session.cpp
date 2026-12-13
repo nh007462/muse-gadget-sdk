@@ -77,7 +77,6 @@ extern "C" {
 #include "cJSON.h"
 #include "minimp3.h"
 #include "muse_account_api.h"
-#include "muse_bigpool.h"   /* R47-TRACE: heap milestone dumps */
 #include "muse_link.h"
 #include "muse_settings.h"
 #if CONFIG_MUSE_BOARD_WXM_WG1200
@@ -1298,7 +1297,6 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
 #if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
     ESP_LOGI(TAG, "TLS in %lld ms%s", (long long)((now_us() - t0) / 1000),
              cfg.client_session ? ", last session offered" : "");
-    muse_bigpool_dump("hatch TLS done");
     tls_resume_keep(c.tls);
 #endif
     int status = ws_upgrade(c.tls, s_vm.vm_id, s_vm.vm_token);
@@ -1354,7 +1352,6 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
         return false;
     }
     ESP_LOGI(TAG, "connected to VM %s in %d ms", s_vm.vm_id, (int)((now_us() - t0) / 1000));
-    muse_bigpool_dump("hatch connected");
     return true;
 }
 
@@ -3492,7 +3489,6 @@ extern "C" void muse_hatch_start(void)
     if (s_cmds) {
         return;
     }
-    muse_bigpool_dump("hatch start entry");
     cJSON_Hooks hooks = { json_alloc, heap_caps_free };
     cJSON_InitHooks(&hooks);
     /* Keep the command/event queues out of internal DRAM, which Wi-Fi, BLE and
@@ -3532,7 +3528,6 @@ extern "C" void muse_hatch_start(void)
         s.cap = NDJSON_LINE_MAX;
         if (!s.line) lines = false;
     }
-    muse_bigpool_dump("hatch bufs done");
     s_turn.tts_msg = -1;
 #if CONFIG_MUSE_REALTIME_VOICE
     muse_voice_call_init();   /* calls stay unavailable if it fails; notes still work */
