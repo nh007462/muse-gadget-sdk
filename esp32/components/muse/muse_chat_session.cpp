@@ -128,8 +128,8 @@ static const char *TAG = "muse_chat_session";
 #define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply */
 #else
 #define MP3_BUF (512 * 1024)
-#define IN_BYTES (MIC_RATE * 2 * 4)        /* 4 s of mic backlog while connecting (round 50: was 8 s; connects measure ~1.4-4 s, and the resident 128 KB is needed for the call-time heap budget) */
-#define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply (round 50: was 2 s; the compact config ships 1 s) */
+#define IN_BYTES (MIC_RATE * 2 * 8)        /* 8 s of mic backlog while connecting */
+#define OUT_BYTES (MIC_RATE * 2 * 2)       /* 2 s of decoded reply */
 #endif
 #define MP3_HOLD (1441 + 4)               /* the largest MP3 frame and the next header */
 #define MP3_POLL_ROOM (SCRATCH + 8192)     /* stop reading the socket below this much MP3 room */
@@ -172,7 +172,7 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 #define NOTE_MAX_BYTES (MIC_RATE * 2 * 20) /* 20 s of 16 kHz PCM; Muse stops at 15 */
 #define NOTE_PART_BYTES (DICT_CHUNK_BYTES / 4 * 3)   /* staged PCM that base64s to one body chunk */
 
-#define MAX_MSGS 8
+#define MAX_MSGS 4   /* round 50: was 8; the kept-replies text ring is MAX_MSGS x TEXT_MAX resident PSRAM — 4 keeps the review feature at half the resident cost (65,536 B back to the call-time heap budget) */
 
 /* ---- Voice task <-> session task ---- */
 
