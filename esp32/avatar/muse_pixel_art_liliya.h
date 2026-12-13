@@ -83,7 +83,7 @@ static const uint16_t LILIYA_BROW_THINKING_R[299] = { 0 };
 static const uint8_t LILIYA_HAIR_MASK[16384] = { 0 };
 
 static const muse_pixel_artpack_t MUSE_ART_LILIYA = {
-    .name = "Liliya",
+    .name = "Lilja",
     .base = LILIYA_PART,
     .part = LILIYA_PART,
     .flags = MUSE_PACK_F_GEO | MUSE_PACK_F_NO_ARMS | MUSE_PACK_F_NO_BROWS |
