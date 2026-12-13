@@ -28,6 +28,9 @@
 #include "muse_audio.h"
 
 #define AEC_FRAME 512
+/* Round 51: a clean start's take measures 145,884-145,896 B; the
+ * event-F short take was 130,532 B. Below this, the set is partial. */
+#define AEC_MIN_TAKE 140000
 #define AEC_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define REF_CHUNKS CONFIG_MUSE_VOICE_AEC_REF_DELAY_CHUNKS
 #define REF_FRAMES (REF_CHUNKS * MUSE_AUDIO_CHUNK)
@@ -63,6 +66,15 @@ void muse_aec_stop(muse_aec_t *a)
 
 muse_aec_t *muse_aec_start(void)
 {
+    /* Round 51 pre-flight: never start short (calldiag3 event F: the
+     * interrupted reply still held ~36.6 KB and create under-allocated
+     * silently). Refusing leaves the caller its half-duplex fallback. */
+    size_t free_before = heap_caps_get_free_size(AEC_CAPS);
+    if (free_before < MUSE_AEC_MIN_FREE_PS) {
+        ESP_LOGW(TAG, "aec start refused: psram free %u < %u",
+                 (unsigned)free_before, (unsigned)MUSE_AEC_MIN_FREE_PS);
+        return NULL;
+    }
     muse_aec_t *a = heap_caps_calloc(1, sizeof(*a), AEC_CAPS);
     if (!a) return NULL;
     aec_config_t cfg = {
@@ -80,6 +92,16 @@ muse_aec_t *muse_aec_start(void)
     a->out_frame = heap_caps_aligned_alloc(16, AEC_FRAME * sizeof(int16_t), AEC_CAPS);
     a->ref_delay = heap_caps_calloc(REF_FRAMES, sizeof(int16_t), AEC_CAPS);
     if (!a->mic_frame || !a->ref_frame || !a->out_frame || !a->ref_delay) goto fail;
+    /* Round 51: verify the take. esp-sr's create can under-allocate
+     * silently under pressure and the first process run then writes
+     * through the missing buffer; a short take is a failed start,
+     * never "ready". */
+    size_t free_after = heap_caps_get_free_size(AEC_CAPS);
+    if (free_before - free_after < AEC_MIN_TAKE) {
+        ESP_LOGW(TAG, "aec take %u < %u: partial allocation, refusing",
+                 (unsigned)(free_before - free_after), (unsigned)AEC_MIN_TAKE);
+        goto fail;
+    }
     ESP_LOGI(TAG, "software AEC ready: reference delay %u ms", (unsigned)(REF_CHUNKS * 20));
     return a;
 fail:
@@ -96,7 +118,7 @@ int16_t *muse_aec_output(muse_aec_t *a)
 size_t muse_aec_feed(muse_aec_t *a, const int16_t *mic,
                      const int16_t *played, size_t played_frames)
 {
-    if (!a || !mic || !played) return 0;
+    if (!a || !a->handle || !mic || !played) return 0;
     if (played_frames > MUSE_AUDIO_CHUNK) played_frames = MUSE_AUDIO_CHUNK;
     int16_t *old_ref = a->ref_delay + a->delay_slot * MUSE_AUDIO_CHUNK;
     size_t offset = 0;

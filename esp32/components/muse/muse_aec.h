@@ -23,6 +23,11 @@ typedef struct muse_aec muse_aec_t;
 
 /* Software echo cancellation for a 16 kHz mono microphone and speaker.
  * A failed start leaves the caller free to use its half-duplex fallback. */
+/* Round 51: muse_aec_start refuses to start unless at least this much
+ * PSRAM is free — the full AEC set takes ~145.9 KB, and a short take
+ * inside esp-sr once left a missing buffer that the first process run
+ * dereferenced (calldiag3 event F). */
+#define MUSE_AEC_MIN_FREE_PS 160000
 muse_aec_t *muse_aec_start(void);
 /* One 20 ms mic read paired with the audio just written to the speaker.
  * Returns 512 cleaned samples when a frame completes, otherwise zero. */

@@ -87,6 +87,10 @@ void muse_hatch_turn_audio(const int16_t *pcm, size_t frames);
 void muse_hatch_turn_end(void);
 /* Abandons the turn (tap, or barge-in during the reply). */
 void muse_hatch_turn_cancel(void);
+/* Round 51: true once the session task has fully processed any cancel
+ * (turn finished, its streams reset) — the voice task's serialisation
+ * gate before the next audio start. */
+bool muse_hatch_turn_settled(void);
 
 /*
  * Photo with voice notes (CONFIG_MUSE_PHOTO_NOTES): sends a photo with a

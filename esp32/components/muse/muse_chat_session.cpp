@@ -3677,6 +3677,13 @@ extern "C" void muse_hatch_turn_cancel(void)
     drain_out();
 }
 
+extern "C" bool muse_hatch_turn_settled(void)
+{
+    /* Written by the hatch task (turn_finish), read by the voice task.
+     * A stale read only ever makes the round-51 gate wait longer. */
+    return s_turn.phase == P_IDLE;
+}
+
 extern "C" void muse_hatch_set_resting(bool resting)
 {
     if (s_resting.exchange(resting) && !resting) {

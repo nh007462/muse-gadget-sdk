@@ -268,6 +268,7 @@ static bool header_at(const muse_vstream_t *s, uint32_t avail, muse_vframe_t *f)
 
 int32_t muse_vstream_pop(muse_vstream_t *s, uint8_t *dst, uint32_t cap, muse_vframe_t *f)
 {
+    if (!s || !s->buf) return 0;   /* round 51: the sibling helpers guard buf; pop dereferences it via peek() */
     bool damaged = false;
     f->after_gap = false;
     for (;;) {

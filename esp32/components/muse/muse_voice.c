@@ -366,6 +366,10 @@ static atomic_int s_call_view;
 static atomic_bool s_ptt_call;
 static atomic_bool s_shutdown;
 static atomic_bool s_reply_waiting;
+/* Round 51: a press interrupted a reply; the cancelled turn's teardown
+ * (and its PSRAM) must settle before the next audio start. */
+static bool s_audio_teardown_owed;
+static void audio_start_gate(void);
 
 bool muse_voice_reply_waiting(void) { return atomic_load(&s_reply_waiting); }
 
@@ -929,6 +933,7 @@ static bool s_capture_failed;
  */
 static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t cap)
 {
+    if (barge_in) audio_start_gate();   /* round 51: this note follows an interrupted reply */
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     /* A hands-free turn takes the chunks this task already read past its
      * seed (the wake task trails it) before anything goes. If overload
@@ -1193,6 +1198,7 @@ static bool hatch_reply(bool *delivered, const char *opening)
             ESP_LOGI(TAG, "reply interrupted");
             atomic_store(&s_reply_waiting, false);
             muse_hatch_turn_cancel();
+            s_audio_teardown_owed = true;   /* round 51: the cancel lands async; the next start waits for it */
             muse_state_set_progress(0);
             muse_state_set_level(0);
             muse_wakeword_set_playback(false);
@@ -1274,6 +1280,7 @@ static bool hatch_reply(bool *delivered, const char *opening)
                 ESP_LOGI(TAG, "reply interrupted after completion");
                 atomic_store(&s_reply_waiting, false);
                 muse_hatch_turn_cancel();
+                s_audio_teardown_owed = true;   /* round 51: as above */
                 muse_state_set_progress(0);
                 muse_state_set_level(0);
                 return true;
@@ -2089,8 +2096,36 @@ static void call_view(muse_voice_view_t view)
 /* One read/write per pass paces the shared duplex bus. PTT admits the held
  * interval plus a bounded capture-lag tail; never idle pre-roll or a block
  * crossing into a different press. */
+/* Round 51: serialise the audio path. A press during reply playback
+ * cancels the turn, but the cancel lands on the session task later;
+ * starting AEC (or a note) on top of the still-held playback memory
+ * is what panicked calldiag3's event F. Wait for the teardown — the
+ * turn settled and PSRAM back at the level a clean AEC start needs —
+ * before starting. Bounded: on timeout the AEC pre-flight still
+ * refuses a short start, so a start is never degraded. */
+static void audio_start_gate(void)
+{
+    if (!s_audio_teardown_owed && muse_hatch_turn_settled()) return;
+    unsigned before = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    int64_t t0 = esp_timer_get_time();
+    while (!muse_hatch_turn_settled() ||
+           heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < MUSE_AEC_MIN_FREE_PS) {
+        if (esp_timer_get_time() - t0 >= 2000 * 1000LL) {
+            ESP_LOGW(TAG, "audio start gate: teardown timeout, psram free %u",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    s_audio_teardown_owed = false;
+    ESP_LOGI(TAG, "audio start gate: waited %d ms, psram free %u -> %u",
+             (int)((esp_timer_get_time() - t0) / 1000), before,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
 static void run_call(bool ptt, size_t waking_chunks)
 {
+    audio_start_gate();   /* round 51: never start on a torn-down reply's memory */
     static int16_t out[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
     char text[96] = "";
