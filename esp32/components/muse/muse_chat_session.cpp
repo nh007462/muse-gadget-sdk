@@ -128,8 +128,8 @@ static const char *TAG = "muse_chat_session";
 #define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply */
 #else
 #define MP3_BUF (512 * 1024)
-#define IN_BYTES (MIC_RATE * 2 * 8)        /* 8 s of mic backlog while connecting */
-#define OUT_BYTES (MIC_RATE * 2 * 2)       /* 2 s of decoded reply */
+#define IN_BYTES (MIC_RATE * 2 * 4)        /* 4 s of mic backlog while connecting (round 50: was 8 s; connects measure ~1.4-4 s, and the resident 128 KB is needed for the call-time heap budget) */
+#define OUT_BYTES (MIC_RATE * 2 * 1)       /* 1 s of decoded reply (round 50: was 2 s; the compact config ships 1 s) */
 #endif
 #define MP3_HOLD (1441 + 4)               /* the largest MP3 frame and the next header */
 #define MP3_POLL_ROOM (SCRATCH + 8192)     /* stop reading the socket below this much MP3 room */
@@ -223,6 +223,7 @@ struct conn_t {
 };
 
 static conn_t s_conn;
+static bool s_crypto_live, s_session_live;   /* round 50: the retained connect set's objects are constructed/destroyed per connect; these say whether an instance is currently live in the retained memory */
 static bool s_connected;
 /* PORT7: the gadget's dedicated side chat. s_side_id is the stored id
  * ("" until minted); s_side_live says this connection's subscription
@@ -1025,19 +1026,31 @@ static void disconnect(const char *why)
         ESP_LOGI(TAG, "disconnect: %s", why);
         esp_tls_conn_destroy(s_conn.tls);
     }
-    if (s_conn.session) {
+    if (s_conn.session && s_session_live) {
         s_conn.session->~ClientSession();
-        heap_caps_free(s_conn.session);
+        s_session_live = false;
     }
-    if (s_conn.crypto) {
+    if (s_conn.crypto && s_crypto_live) {
         s_conn.crypto->~PsaCryptoBackend();
-        heap_caps_free(s_conn.crypto);
+        s_crypto_live = false;
     }
-    uint8_t *bufs[] = { s_conn.ws, s_conn.rx, s_conn.tf, s_conn.sr, s_conn.svc, s_conn.env };
-    for (uint8_t *b : bufs) {
-        heap_caps_free(b);
-    }
+    /* Round 50: the connect set's memory (the two objects + the six
+     * scratch buffers) is retained for the next connect — see
+     * conn_reserve. Only the TLS handle above is per-connect. Keep
+     * the pointers across the reset. */
+    PsaCryptoBackend *keep_crypto = s_conn.crypto;
+    ClientSession *keep_session = s_conn.session;
+    uint8_t *keep_ws = s_conn.ws, *keep_rx = s_conn.rx, *keep_tf = s_conn.tf,
+            *keep_sr = s_conn.sr, *keep_svc = s_conn.svc, *keep_env = s_conn.env;
     s_conn = conn_t{};
+    s_conn.crypto = keep_crypto;
+    s_conn.session = keep_session;
+    s_conn.ws = keep_ws;
+    s_conn.rx = keep_rx;
+    s_conn.tf = keep_tf;
+    s_conn.sr = keep_sr;
+    s_conn.svc = keep_svc;
+    s_conn.env = keep_env;
     for (auto &s : s_streams) {
         s.kind = K_NONE;
         s.len = 0;
@@ -1310,16 +1323,30 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
         }
         return false;
     }
-    void *mem = psram_alloc(sizeof(PsaCryptoBackend));
-    c.crypto = mem ? new (mem) PsaCryptoBackend() : nullptr;
-    mem = c.crypto ? psram_alloc(sizeof(ClientSession)) : nullptr;
-    c.session = mem ? new (mem) ClientSession(*c.crypto) : nullptr;
-    c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
-    c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.svc = static_cast<uint8_t *>(psram_alloc(SCRATCH));
-    c.env = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    /* Round 50: the set's memory is reserved once at hatch start and
+     * retained across disconnects (conn_reserve); allocate here only
+     * what is missing, and (re)construct the objects in the retained
+     * memory — disconnect() has destroyed the previous instances. */
+    if (!c.crypto) {
+        c.crypto = static_cast<PsaCryptoBackend *>(psram_alloc(sizeof(PsaCryptoBackend)));
+    }
+    if (c.crypto && !s_crypto_live) {
+        new (c.crypto) PsaCryptoBackend();
+        s_crypto_live = true;
+    }
+    if (c.crypto && !c.session) {
+        c.session = static_cast<ClientSession *>(psram_alloc(sizeof(ClientSession)));
+    }
+    if (c.session && !s_session_live) {
+        new (c.session) ClientSession(*c.crypto);
+        s_session_live = true;
+    }
+    if (!c.ws) c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
+    if (!c.rx) c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (!c.tf) c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (!c.sr) c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (!c.svc) c.svc = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (!c.env) c.env = static_cast<uint8_t *>(psram_alloc(SCRATCH));
     if (!c.session || !c.ws || !c.rx || !c.tf || !c.sr || !c.svc || !c.env) {
         strlcpy(err, "Out of memory", err_cap);
         return false;
@@ -3484,6 +3511,47 @@ static void drain_out(void)
     }
 }
 
+/* Round 50: reserve the connect set's memory once, while the heap is
+ * still whole. connect_once used to allocate these ~400 KB (six
+ * ~64 KB blocks + the Noise session objects) from the general PSRAM
+ * heap on every connect; once the heap fragmented below the block
+ * size, every reconnect failed "Out of memory" and the session
+ * wedged for good (calldiag2, 2026-12-13). The memory is now held
+ * for the life of the process and retained across disconnects;
+ * connect_once only (re)constructs the objects in it. All or
+ * nothing: on a partial failure the blocks go back and the pointers
+ * stay null, so connect_once falls back to allocating lazily,
+ * exactly as before this round. */
+static void conn_reserve(void)
+{
+    conn_t &c = s_conn;
+    c.crypto = static_cast<PsaCryptoBackend *>(psram_alloc(sizeof(PsaCryptoBackend)));
+    c.session = static_cast<ClientSession *>(psram_alloc(sizeof(ClientSession)));
+    c.ws = static_cast<uint8_t *>(psram_alloc(ClientSession::kMaxOutboundWebSocketPayloadSize));
+    c.rx = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    c.tf = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    c.sr = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    c.svc = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    c.env = static_cast<uint8_t *>(psram_alloc(SCRATCH));
+    if (c.crypto && c.session && c.ws && c.rx && c.tf && c.sr && c.svc && c.env) {
+        ESP_LOGI(TAG, "connect set reserved: crypto %u, session %u, ws %u, scratch %u x5, total %u",
+                 (unsigned)sizeof(PsaCryptoBackend), (unsigned)sizeof(ClientSession),
+                 (unsigned)ClientSession::kMaxOutboundWebSocketPayloadSize, (unsigned)SCRATCH,
+                 (unsigned)(sizeof(PsaCryptoBackend) + sizeof(ClientSession) +
+                            ClientSession::kMaxOutboundWebSocketPayloadSize + 5 * SCRATCH));
+        return;
+    }
+    ESP_LOGW(TAG, "connect set reserve incomplete — lazy fallback");
+    heap_caps_free(c.crypto); c.crypto = nullptr;
+    heap_caps_free(c.session); c.session = nullptr;
+    heap_caps_free(c.ws); c.ws = nullptr;
+    heap_caps_free(c.rx); c.rx = nullptr;
+    heap_caps_free(c.tf); c.tf = nullptr;
+    heap_caps_free(c.sr); c.sr = nullptr;
+    heap_caps_free(c.svc); c.svc = nullptr;
+    heap_caps_free(c.env); c.env = nullptr;
+}
+
 extern "C" void muse_hatch_start(void)
 {
     if (s_cmds) {
@@ -3532,6 +3600,7 @@ extern "C" void muse_hatch_start(void)
 #if CONFIG_MUSE_REALTIME_VOICE
     muse_voice_call_init();   /* calls stay unavailable if it fails; notes still work */
 #endif
+    conn_reserve();   /* round 50: reserve the connect set while the heap is whole */
     /* Stack in PSRAM: TLS, Noise and the MP3 decoder (~16 KB of scratch) all run here. */
     if (!s_cmds || !s_events || !s_in || !s_out || !s_turn.chunk || !s_turn.mp3 || (VOICE_NOTE && !s_turn.note) || !s_pcm || !s_pcm16 ||
         !lines ||

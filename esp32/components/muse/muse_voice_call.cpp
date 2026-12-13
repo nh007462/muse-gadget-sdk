@@ -80,7 +80,7 @@ static const char *TAG = "muse_call";
 
 #define CALL_IN_BYTES (MUSE_VC_MIC_RATE * 2 * 4)      /* 4 s of held audio while a PTT call connects (round 47: was 6 s; a connect measures ~1.4 s, and the press-time memory budget cannot carry 6 s) */
 #define HANDS_FREE_IN_BYTES (MUSE_VC_MIC_RATE * 2 * 2) /* 2 s of mic backlog in a hands-free call */
-#define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 5 / 2)      /* 2.5 s of reply waiting for its turn or a release (round 47: was 5 s; the two rings were the allocations that fit neither pool at press time) */
+#define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 2)          /* 2.0 s of reply waiting for its turn or a release (round 47: 5 s -> 2.5 s; round 50: -> 2.0 s, so the whole call set incl. s_pcm fits the 500,000 B arena with ~16.7 KB margin and the heap's only call-time demand is the AEC's) */
 #define PTT_TAIL_MS 1000                              /* quiet after held audio that's still the turn */
 
 #define CALL_OUT_BYTES (MUSE_VC_MIC_RATE * 2 * 3)     /* 3 s of reply (round 47: was 4 s) */
