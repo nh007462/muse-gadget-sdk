@@ -2002,6 +2002,7 @@ static bool can_record(void)
  * shut after Muse's voice stops (these boards have no echo cancellation). */
 #define CALL_SPEAKER_LAG_US 120000
 #define CALL_TAIL_US 300000
+#define CALL_SPEAKING_HOLD_US 1200000   /* round 49: SPEAKING display hold past the gate cover */
 #define CALL_END_WAIT_US (20LL * 1000000)   /* hung up: wait this long for the call to wind down */
 #define CONNECT_TIMEOUT_US (10LL * 1000000)   /* round 45: a press not live in this long shows the error */
 #define CALL_RELEASE_US 120000            /* bounded capture lag, as for voice notes */
@@ -2097,6 +2098,7 @@ static void run_call(bool ptt, size_t waking_chunks)
     muse_vc_gate_init(&c.gate, false, ptt ? 0 : CALL_TAIL_US);
     bool ended = false;
     int64_t caption_until = 0;
+    int64_t speaking_until = 0;   /* round 49: view hold; refreshed while the gate hears playout */
 #if CONFIG_LV_USE_SNAPSHOT
     int64_t last_write = 0, longest_write_gap = 0;
     unsigned empty_during_speech = 0, write_errors = 0;
@@ -2157,6 +2159,7 @@ static void run_call(bool ptt, size_t waking_chunks)
                 break;
             case MUSE_VOICE_CALL_EV_HEARD:
                 caption_until = 0;
+                speaking_until = 0;
                 muse_state_set_caption("\"%s\"", text);
                 break;
             case MUSE_VOICE_CALL_EV_REPLY_START:
@@ -2171,6 +2174,7 @@ static void run_call(bool ptt, size_t waking_chunks)
                 break;
             case MUSE_VOICE_CALL_EV_HOLD:
                 caption_until = 0;
+                speaking_until = 0;
                 c.server_hold = true;
                 finish_release(&c);
                 muse_state_set_caption("One moment...");
@@ -2269,6 +2273,7 @@ static void run_call(bool ptt, size_t waking_chunks)
 #endif
         if (flushed) {
             caption_until = 0;
+            speaking_until = 0;
             muse_vc_gate_flush(&c.gate, now);
         }
         if (n) muse_vc_gate_playout(&c.gate, out, n, now, CALL_SPEAKER_LAG_US);
@@ -2304,6 +2309,7 @@ static void run_call(bool ptt, size_t waking_chunks)
         }
 #endif
         bool speaking = !muse_vc_gate_mic_open(&c.gate, now) && !(ptt && (c.held || c.release_until));
+        if (speaking) speaking_until = now + CALL_SPEAKING_HOLD_US;
         if (ptt && !c.held && !status.sending &&
             ((!status.heard && !status.reply_open) || (status.reply_done && !speaking))) c.awaiting = false;
         if (ptt && (status.heard || status.reply_open) && !status.reply_done) c.awaiting = true;
@@ -2311,7 +2317,7 @@ static void run_call(bool ptt, size_t waking_chunks)
             !c.live ? MUSE_VOICE_VIEW_CONNECTING :
             c.server_hold ? MUSE_VOICE_VIEW_THINKING :
             ptt && c.held ? (mic ? MUSE_VOICE_VIEW_LISTENING : MUSE_VOICE_VIEW_THINKING) :
-            (speaking || now < caption_until) ? MUSE_VOICE_VIEW_SPEAKING :
+            (speaking || now < caption_until || now < speaking_until) ? MUSE_VOICE_VIEW_SPEAKING :
             !ptt ? (muse_voice_call_working() ? MUSE_VOICE_VIEW_WORKING : MUSE_VOICE_VIEW_LISTENING) :
             c.release_until || c.awaiting || status.sending ? MUSE_VOICE_VIEW_THINKING :
             status.working ? MUSE_VOICE_VIEW_WORKING : MUSE_VOICE_VIEW_READY;
