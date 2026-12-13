@@ -231,3 +231,7 @@ CONFIG_SPIRAM_MEMTEST=n
 
 # Per-network cloud proxy transport (HTTP CONNECT / SOCKS5).
 CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y
+
+# Round 48: software echo cancellation -- full-duplex
+# hands-free calls, so the user can barge in while Muse speaks.
+CONFIG_MUSE_VOICE_SOFTWARE_AEC=y

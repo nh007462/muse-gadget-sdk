@@ -2118,7 +2118,18 @@ static void run_call(bool ptt, size_t waking_chunks)
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
     /* Hands-free only (#382): the mic stays open while Muse talks; NULL (no
      * AEC, or it couldn't start): half-duplex, as without it. */
-    muse_aec_t *aec = ptt ? NULL : muse_aec_start();
+    muse_aec_t *aec = NULL;
+    if (!ptt) {
+        /* Round 48: log the PSRAM heap around AEC start -- its take
+         * precedes call_bufs_alloc, and round 47 leaves s_pcm to
+         * this heap, so the split stays diagnosable. */
+        ESP_LOGI(TAG, "aec start: psram free before=%u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        aec = muse_aec_start();
+        ESP_LOGI(TAG, "aec start: psram free after=%u aec=%s",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                 aec ? "ready" : "unavailable");
+    }
 #endif
     if (ptt) {
         muse_voice_call_start_ptt();
