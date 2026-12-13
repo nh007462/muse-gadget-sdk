@@ -1436,6 +1436,7 @@ bool muse_voice_call_init(void)
     muse_vc_reply_gate_init(s_gate);   /* a press reads it before the first call begins */
     /* PORT2: the large buffers are NOT allocated here; they belong to a
      * call, not to the session (call_bufs_alloc). */
+    muse_bigpool_dump("call init done");
     s_inited = true;
     return true;
 }

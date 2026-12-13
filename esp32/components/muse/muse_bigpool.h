@@ -43,6 +43,9 @@ bool muse_bigpool_owns(const void *p);
  * (heap_caps_free). NULL is a no-op. */
 void muse_bigpool_release(void *p);
 
+/* R47-TRACE: log PSRAM heap + arena state under a stage label. */
+void muse_bigpool_dump(const char *stage);
+
 size_t muse_bigpool_free_total(void);
 size_t muse_bigpool_largest(void);
 size_t muse_bigpool_size(void);

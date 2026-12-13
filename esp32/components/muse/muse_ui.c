@@ -857,6 +857,7 @@ static void muse_image_init(void)
         free(s_cell_row);
         s_cells = s_cell_row = NULL;   /* redraw all of Muse every frame */
     }
+    muse_bigpool_dump("ui image init done");
 }
 
 /*

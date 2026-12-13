@@ -107,6 +107,10 @@ void *muse_bigpool_alloc(size_t n)
         ESP_LOGW(TAG, "arena miss: want %u, free %u, largest %u",
                  (unsigned)n, (unsigned)muse_bigpool_free_total(),
                  (unsigned)muse_bigpool_largest());
+    } else {
+        ESP_LOGI(TAG, "arena alloc: %u -> free %u, largest %u",
+                 (unsigned)n, (unsigned)muse_bigpool_free_total(),
+                 (unsigned)muse_bigpool_largest());
     }
     return out;
 }
@@ -123,6 +127,7 @@ void muse_bigpool_free(void *p)
         return;
     }
     blk_t *b = (blk_t *)((uint8_t *)p - HDR);
+    size_t payload = b->size - HDR;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     b->used = false;
     /* The list is address-ordered: coalesce with the following block,
@@ -141,6 +146,9 @@ void muse_bigpool_free(void *p)
         }
     }
     xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "arena free: %u -> free %u, largest %u",
+             (unsigned)payload, (unsigned)muse_bigpool_free_total(),
+             (unsigned)muse_bigpool_largest());
 }
 
 void muse_bigpool_release(void *p)
@@ -185,6 +193,16 @@ size_t muse_bigpool_largest(void)
     }
     xSemaphoreGive(s_lock);
     return best;
+}
+
+void muse_bigpool_dump(const char *stage)
+{
+    ESP_LOGI(TAG, "mark %s: psram free %u largest %u; arena free %u largest %u",
+             stage ? stage : "?",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)muse_bigpool_free_total(),
+             (unsigned)muse_bigpool_largest());
 }
 
 size_t muse_bigpool_size(void)

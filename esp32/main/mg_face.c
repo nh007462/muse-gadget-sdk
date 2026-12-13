@@ -473,6 +473,9 @@ static void face_show_stored(void)
  * recovery tiers and SAFE never depend on it): a damaged one is erased. */
 static void face_boot_load(void)
 {
+    ESP_LOGI(TAG, "mem face boot load: psram free %u largest %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     size_t len;
     uint8_t *blob = rec_read(&len);
     if (!blob) {
@@ -992,6 +995,9 @@ static void face_sync_node(void)
 static void face_worker(void *arg)
 {
     (void)arg;
+    ESP_LOGI(TAG, "mem face worker start: psram free %u largest %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     int64_t t0 = now_us();
     size_t low = int_free();
     for (;;) {
