@@ -15,8 +15,9 @@
 
 # Regenerates components/muse/fonts/muse_font_cjk_16.c, the CJK fallback for
 # the caption font (CONFIG_MUSE_CJK_FONT): GNU Unifont's 16x16 bitmaps, the
-# same cell as unscii-16, for CJK punctuation, kana, every CJK Unified
-# Ideograph, fullwidth forms, Hangul jamo and Hangul syllables. And
+# same cell as unscii-16, for CJK punctuation, kana, fullwidth forms and the
+# kanji of JIS X 0208 (tools/muse/subset_cjk_font.py keeps Japanese only;
+# Hangul and the other CJK Unified Ideographs are generated, then dropped). And
 # muse_font_latin_16.c, the caption font for accented letters
 # (CONFIG_MUSE_LATIN_FONT): Unifont's 8x16 for ASCII and the Latin letters
 # with accents, Vietnamese's among them. And muse_font_vi_<px>.c, Montserrat
@@ -40,7 +41,11 @@ npx -y lv_font_conv@1.5.3 --font "$TMP/unifont.otf" --size 16 --bpp 1 \
     -r 0x3000-0x30FF -r 0x4E00-0x9FFF -r 0xFF00-0xFFEF \
     -r 0x1100-0x11FF -r 0x3130-0x318F -r 0xAC00-0xD7AF -o "$TMP/font.c"
 # The project includes LVGL as "lvgl.h"; the header names no temp paths.
-sed -e 's|#include "lvgl/lvgl.h"|#include "lvgl.h"|' -e "s|$TMP/||g" "$TMP/font.c" > "$OUT"
+sed -e 's|#include "lvgl/lvgl.h"|#include "lvgl.h"|' -e "s|$TMP/||g" "$TMP/font.c" > "$TMP/full.c"
+# Japanese only (2026-12-14): JIS X 0208 L1+L2 (+ CP932 extension kanji),
+# kana, CJK punctuation, fullwidth forms; the Hangul and the other ideographs
+# go (1.23 MB -> ~0.28 MB of rodata, which runs from PSRAM on the 175c).
+python3 "$HERE/tools/muse/subset_cjk_font.py" "$TMP/full.c" "$OUT" --report
 echo "wrote $OUT"
 
 # The letters muse_text.c's latin_letter() keeps in a caption.

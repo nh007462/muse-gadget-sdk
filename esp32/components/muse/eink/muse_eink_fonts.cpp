@@ -59,8 +59,10 @@ static const char *TAG = "muse_eink";
 #define INK_THRESHOLD 64     /* coverage that counts as ink: lower is bolder; 128 drew Montserrat too thin */
 
 #if CONFIG_MUSE_CJK_FONT
-/* The LVGL UI's CJK font, a 1 bpp lv_font_conv font whose ranges are all
- * FORMAT0_TINY, at its own 16 px whatever the slot's size. */
+/* The LVGL UI's CJK font, a 1 bpp lv_font_conv font, at its own 16 px
+ * whatever the slot's size. Its maps are FORMAT0_TINY ranges and, since the
+ * Japanese-only subset (tools/muse/subset_cjk_font.py), SPARSE_TINY lists for
+ * the kanji; sorted, never overlapping. */
 class CjkFont final : public RasterFont {
  public:
     bool hasGlyph(uint32_t cp) const override { return id(cp) != 0; }
@@ -96,7 +98,19 @@ class CjkFont final : public RasterFont {
             const lv_font_fmt_txt_cmap_t &c = d->cmaps[mid];
             if (cp < c.range_start) hi = mid - 1;
             else if (cp >= c.range_start + c.range_length) lo = mid + 1;
+            else if (c.type == LV_FONT_FMT_TXT_CMAP_SPARSE_TINY) return sparse(c, (uint16_t)(cp - c.range_start));
             else return c.glyph_id_start + (int)(cp - c.range_start);
+        }
+        return 0;
+    }
+    static int sparse(const lv_font_fmt_txt_cmap_t &c, uint16_t key)
+    {
+        int lo = 0, hi = (int)c.list_length - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (key < c.unicode_list[mid]) hi = mid - 1;
+            else if (key > c.unicode_list[mid]) lo = mid + 1;
+            else return c.glyph_id_start + mid;
         }
         return 0;
     }
