@@ -51,6 +51,7 @@
 #include "muse_wdt.h"
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
 #include "muse_aec.h"
+#include "muse_review.h"   /* round 53: the gate can drop the stored reply to make room */
 #endif
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call.h"
@@ -369,7 +370,7 @@ static atomic_bool s_reply_waiting;
 /* Round 51: a press interrupted a reply; the cancelled turn's teardown
  * (and its PSRAM) must settle before the next audio start. */
 static bool s_audio_teardown_owed;
-static void audio_start_gate(void);
+static void audio_start_gate(bool for_call);
 
 bool muse_voice_reply_waiting(void) { return atomic_load(&s_reply_waiting); }
 
@@ -933,7 +934,7 @@ static bool s_capture_failed;
  */
 static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t cap)
 {
-    if (barge_in) audio_start_gate();   /* round 51: this note follows an interrupted reply */
+    if (barge_in) audio_start_gate(false);   /* round 51: this note follows an interrupted reply */
 #if CONFIG_MUSE_WAKEWORD_ENABLE
     /* A hands-free turn takes the chunks this task already read past its
      * seed (the wake task trails it) before anything goes. If overload
@@ -2102,18 +2103,40 @@ static void call_view(muse_voice_view_t view)
  * is what panicked calldiag3's event F. Wait for the teardown — the
  * turn settled and PSRAM back at the level a clean AEC start needs —
  * before starting. Bounded: on timeout the AEC pre-flight still
- * refuses a short start, so a start is never degraded. */
-static void audio_start_gate(void)
+ * refuses a short start, so a start is never degraded.
+ * Round 53: the PSRAM level is a CALL-only condition now. In the
+ * settled state (reply buffers resident) the heap sits below the
+ * pre-flight even with no teardown owed, so a call also waits for
+ * the level — and once settled, makes room: the stored reply
+ * (32,768 B, kept only for review) is released, which is the one
+ * resident block a call may drop; the next reply stores afresh.
+ * A note needs only the settle (its buffer ladder degrades
+ * gracefully), so it no longer waits on a level it cannot use —
+ * at the round-51 target that wait could only ever time out. */
+static void audio_start_gate(bool for_call)
 {
-    if (!s_audio_teardown_owed && muse_hatch_turn_settled()) return;
+    if (!for_call && !s_audio_teardown_owed && muse_hatch_turn_settled()) return;
     unsigned before = (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    if (for_call && !s_audio_teardown_owed && muse_hatch_turn_settled() &&
+        before >= MUSE_AEC_MIN_FREE_PS) return;
     int64_t t0 = esp_timer_get_time();
+    bool reclaimed = false;
     while (!muse_hatch_turn_settled() ||
-           heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < MUSE_AEC_MIN_FREE_PS) {
+           (for_call &&
+            heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < MUSE_AEC_MIN_FREE_PS)) {
         if (esp_timer_get_time() - t0 >= 2000 * 1000LL) {
             ESP_LOGW(TAG, "audio start gate: teardown timeout, psram free %u",
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
             break;
+        }
+        if (for_call && !reclaimed && muse_hatch_turn_settled()) {
+            reclaimed = true;
+            size_t freed = muse_review_release();
+            if (freed) {
+                ESP_LOGI(TAG, "audio start gate: released the stored reply (%u B) for the AEC start, psram free %u",
+                         (unsigned)freed,
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -2125,7 +2148,7 @@ static void audio_start_gate(void)
 
 static void run_call(bool ptt, size_t waking_chunks)
 {
-    audio_start_gate();   /* round 51: never start on a torn-down reply's memory */
+    audio_start_gate(true);   /* round 51+53: settled teardown, then make room for the AEC set */
     static int16_t out[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
     char text[96] = "";
@@ -2166,6 +2189,12 @@ static void run_call(bool ptt, size_t waking_chunks)
         ESP_LOGI(TAG, "aec start: psram free after=%u aec=%s",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                  aec ? "ready" : "unavailable");
+        if (!aec) {
+            /* Round 53: never silent — a hands-free call without AEC
+             * is half-duplex and barge-in is dead for its whole
+             * length; say so at ERROR so the log alone shows it. */
+            ESP_LOGE(TAG, "barge-in OFF: no AEC - call is half-duplex (mic closed while Muse speaks)");
+        }
     }
 #endif
     if (ptt) {

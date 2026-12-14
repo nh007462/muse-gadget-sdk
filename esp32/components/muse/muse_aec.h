@@ -26,8 +26,14 @@ typedef struct muse_aec muse_aec_t;
 /* Round 51: muse_aec_start refuses to start unless at least this much
  * PSRAM is free — the full AEC set takes ~145.9 KB, and a short take
  * inside esp-sr once left a missing buffer that the first process run
- * dereferenced (calldiag3 event F). */
-#define MUSE_AEC_MIN_FREE_PS 160000
+ * dereferenced (calldiag3 event F).
+ * Round 53: recalibrated from the measured take (145,884–145,896 B):
+ * 152,000 leaves ~6.1 KB for transient nibbles between the check and
+ * the create. The settled heap sits below ANY safe threshold once
+ * the reply buffers are resident, so run_call's gate first reclaims
+ * the review store (muse_review_release); this stays a refusal
+ * gate, never a degraded start. */
+#define MUSE_AEC_MIN_FREE_PS 152000
 muse_aec_t *muse_aec_start(void);
 /* One 20 ms mic read paired with the audio just written to the speaker.
  * Returns 512 cleaned samples when a frame completes, otherwise zero. */

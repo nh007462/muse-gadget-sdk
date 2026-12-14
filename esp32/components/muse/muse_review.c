@@ -106,6 +106,28 @@ void muse_review_unavailable(void)
     xSemaphoreGive(s_lock);
 }
 
+size_t muse_review_release(void)
+{
+    if (!s_lock) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    size_t freed = 0;
+    if (s_text) {
+        heap_caps_free(s_text);
+        s_text = NULL;
+        freed = REVIEW_CAP;
+        s_have_turn = false;
+        s_active = false;
+        s_shortened = false;
+        s_failed = false;
+        s_page = 0;
+        s_pages = 0;
+        s_version++;
+        s_content_version++;
+    }
+    xSemaphoreGive(s_lock);
+    return freed;
+}
+
 void muse_review_snapshot(char *out, size_t cap, muse_review_snapshot_t *snapshot)
 {
     *snapshot = (muse_review_snapshot_t){0};

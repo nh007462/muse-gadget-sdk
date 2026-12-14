@@ -35,6 +35,11 @@ uint32_t muse_review_turn(void);
 void muse_review_store(uint32_t turn, const char *text);
 /* Report unavailable capture without discarding an earlier answer. */
 void muse_review_unavailable(void);
+/* Round 53: drop the stored reply's buffer and forget the reply;
+ * returns the bytes freed (0 when nothing was stored). The store
+ * re-allocates lazily on the next reply; until then snapshots
+ * report no reply available. Call from tasks, never handlers. */
+size_t muse_review_release(void);
 /* As store, with truncation already detected by the receiver. */
 void muse_review_store_complete(uint32_t turn, const char *text, bool shortened);
 typedef struct {
