@@ -196,10 +196,38 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "avatar/muse_pixel.c")
     else()
         list(APPEND srcs "../../avatar/muse_pixel.c")
+        set(muse_pixel_defs "")
         if(NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
             # Its rings' angle slots (1 KB of internal RAM) only with BLE gadget audio: the same pixels without.
+            list(APPEND muse_pixel_defs "MUSE_PIXEL_RING_CACHE=0")
+        endif()
+        if(CONFIG_MUSE_PIXEL_PACK_BLOBS)
+            # The registry's art packs as compressed blobs in the `packs`
+            # partition instead of rodata (which runs from PSRAM): the same
+            # inputs the pack pipeline writes (avatar/muse_pixel_artpacks.h +
+            # muse_pixel_art_*.h), restructured + RLE-coded here at configure
+            # time; editing any of them re-runs it (tools/muse/pack_build.py).
+            set(muse_packs_dir "${CMAKE_CURRENT_BINARY_DIR}/packs")
+            list(APPEND srcs "../../avatar/muse_pixel_packs.c" "../../avatar/muse_pixel_packs_flash.c")
+            list(APPEND muse_pixel_defs "MUSE_PIXEL_PACK_BLOBS=1")
+            if(NOT CMAKE_SCRIPT_MODE_FILE AND COMMAND idf_build_get_property)
+                set(_av "${COMPONENT_DIR}/../../avatar")
+                file(GLOB _pack_inputs CONFIGURE_DEPENDS "${_av}/muse_pixel_art_*.h")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_pack_inputs}
+                             "${_av}/muse_pixel_artpacks.h" "${COMPONENT_DIR}/../../tools/muse/pack_build.py")
+                idf_build_get_property(_python PYTHON)
+                execute_process(COMMAND ${_python} "${COMPONENT_DIR}/../../tools/muse/pack_build.py"
+                                        "${_av}/muse_pixel_artpacks.h" "${muse_packs_dir}" --report
+                                RESULT_VARIABLE _pack_rc OUTPUT_VARIABLE _pack_report)
+                if(_pack_rc)
+                    message(FATAL_ERROR "tools/muse/pack_build.py failed (${_pack_rc})")
+                endif()
+                message(STATUS "Avatar pack blobs:\n${_pack_report}")
+            endif()
+        endif()
+        if(muse_pixel_defs)
             set_source_files_properties("../../avatar/muse_pixel.c" PROPERTIES COMPILE_DEFINITIONS
-                                        "MUSE_PIXEL_RING_CACHE=0")
+                                        "${muse_pixel_defs}")
         endif()
     endif()
     # Round 16: the pristine upstream stock renderer (the Built-in
@@ -433,6 +461,13 @@ idf_component_register(
     REQUIRES esp_driver_gpio esp_driver_i2c muse_vstream
     PRIV_REQUIRES ${muse_priv_requires}
 )
+
+if(muse_packs_dir AND NOT CMAKE_SCRIPT_MODE_FILE AND COMMAND idf_build_get_property)
+    # CONFIG_MUSE_PIXEL_PACK_BLOBS: the generated meta header, and packs.bin
+    # into the `packs` partition with `idf.py flash` (and in flash_args).
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${muse_packs_dir}" "${COMPONENT_DIR}/../../avatar")
+    esptool_py_flash_to_partition(flash "packs" "${muse_packs_dir}/packs.bin")
+endif()
 
 if(CONFIG_MUSE_BOARD_WXM_WG1200)
     target_link_options(${COMPONENT_LIB} INTERFACE

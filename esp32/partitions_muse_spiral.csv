@@ -1,0 +1,52 @@
+# Partition table of the local spiral line (devices/sdkconfig.muse-waveshare-s3-175c-spiral).
+# partitions_muse.csv as it is, plus `packs` (2026-12-14): the avatar art packs as
+# compressed blobs (CONFIG_MUSE_PIXEL_PACK_BLOBS, tools/muse/pack_build.py), read at
+# pack switch, never mapped. It sits above everything at 16 MB, on this board's
+# 32 MB flash (the image header says 32 MB and the device boots it: ESP-IDF asserts
+# at start on a smaller chip), so nothing below moves: both OTA slots, NVS, otadata,
+# apps, files and mg_queue keep their offsets, and the round-55 flash set (its own
+# table, without packs) still restores a device. An update over the air keeps the
+# board's table: a board flashed only with the older table has no packs partition
+# and shows the Built-in face until the full set (table + packs.bin) is flashed.
+#
+# Name,    Type, SubType, Offset,   Size,    Flags
+# Boards with the full UI (16 MB+ flash). Same geometry rules as partitions.csv: the table
+# sits at 0x10000 and the app slots are dual-OTA with rollback. Link plus the
+# UI, audio and Muse's voice session need more than 2 MB per slot, and NVS also
+# holds Muse settings and BLE bonds, so both are larger. prod_data/prod_bak
+# follow the app slots; these boards have no factory product parameters.
+# apps holds installed WebAssembly apps and files holds the gadget's own files
+# (images and the like, for apps to read), both LittleFS and used only by
+# CONFIG_MUSE_WASM_APPS builds, past everything else so nothing moves. They're
+# in every build's table because an update over the air keeps the table a
+# board has: a board without them keeps installed apps until restart and has
+# no files. Every build wipes them, and mg_queue, when the gadget changes
+# hands (main/owner_data.c).
+# mg_queue holds offline clips for musegadgets BLE audio
+# (CONFIG_MUSE_GADGET_BLE_QUEUE) in the rest of the 16 MB, after files, so
+# nothing above moves: 1856 KB, less a 24-byte header and up to 3 bytes of
+# padding per clip (64 clips at most), is about 4.2 minutes of SBC at 60 kb/s
+# or 7.9 of LC3 at 32 kb/s. Builds without the queue leave it unused. OTA
+# doesn't rewrite the table, so a board updated over the air from an older
+# table has no mg_queue and doesn't offer the queue.
+#
+# Round 30 (2026-12-11, Hayashi): app slots grown 4 MB -> 6 MB so a build
+# carrying the full 15-pack registry fits in EACH slot (a table pack is
+# ~105 KB of tables; the 3-pack build measures ~4.26 MB, so 15 packs
+# project to ~5.5-5.9 MB). nvs/otadata/phy_init keep their offsets and
+# sizes, so settings and the boot selection survive the reflash; the
+# partitions after the slots shift up and apps/files shrink (2 MB -> 1 MB
+# and 4 MB -> 1 MB) to keep the total inside 16 MB, mg_queue keeping
+# ~1.9 MB at the tail. This is a re-flash boundary: a device on the 4 MB
+# table cannot OTA across it.
+nvs,       data, nvs,     0x11000,  0xC000,
+otadata,   data, ota,     0x1D000,  0x2000,
+phy_init,  data, phy,     0x1F000,  0x1000,
+ota_0,     app,  ota_0,   0x20000,  6M,
+ota_1,     app,  ota_1,   0x620000, 6M,
+prod_data, data, 0x40,    0xC20000, 0x1000,
+prod_bak,  data, 0x41,    0xC21000, 0x1000,
+apps,      data, littlefs, 0xC22000, 1M,
+files,     data, littlefs, 0xD22000, 1M,
+mg_queue,  data, 0x4D,    0xE22000, 0x1DE000,
+packs,     data, 0x50,    0x1000000, 1M,

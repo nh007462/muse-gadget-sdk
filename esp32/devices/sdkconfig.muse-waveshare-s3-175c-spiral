@@ -62,3 +62,11 @@ CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 
 # ---- Audit O-07: the MP3 self-test clip is a bench build's.
 # CONFIG_MUSE_MP3_SELFTEST is not set
+
+# ---- Audit O-01, pack half (2026-12-14): the 15 art packs as compressed
+# blobs in a `packs` partition (above 16 MB on this 32 MB flash; nothing else
+# moves), decoded once at switch; only the active pack is in PSRAM.
+CONFIG_MUSE_PIXEL_PACK_BLOBS=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_muse_spiral.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_muse_spiral.csv"

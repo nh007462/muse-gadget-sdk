@@ -60,7 +60,16 @@
  * or the Built-in tables further down. Switching is a pointer swap; the
  * animation state machine never notices. */
 #include "muse_pixel_artpack.h"
-#if defined(__has_include) && __has_include("muse_pixel_artpacks.h")
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+/* CONFIG_MUSE_PIXEL_PACK_BLOBS (2026-12-14): the registry's packs are
+ * compressed blobs in the `packs` partition, not rodata (which runs from
+ * PSRAM here). tools/muse/pack_build.py generates this header from the same
+ * muse_pixel_artpacks.h + muse_pixel_art_*.h; only the active pack is
+ * decoded, once, at switch (muse_pixel_packs.c). */
+#include "muse_pixel_packs.h"
+#include "muse_pixel_packs_meta.h"
+#define MUSE_PIXEL_HAVE_ARTPACKS 1
+#elif defined(__has_include) && __has_include("muse_pixel_artpacks.h")
 #include "muse_pixel_artpacks.h"
 #define MUSE_PIXEL_HAVE_ARTPACKS 1
 #endif
@@ -932,7 +941,11 @@ static const muse_pixel_artpack_t s_legacy_pack = {
 #undef LG
 #endif
 
-#if defined(MUSE_PIXEL_HAVE_ARTPACKS)
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+#define MUSE_PACK_COUNT MUSE_PACK_META_COUNT
+/* Name and hash only: a pack's tables exist only in its decoded block. */
+#define MUSE_PACK_AT(i) (MUSE_PACK_META[i].desc)
+#elif defined(MUSE_PIXEL_HAVE_ARTPACKS)
 #define MUSE_PACK_COUNT MUSE_ARTPACKS_COUNT
 #define MUSE_PACK_AT(i) (MUSE_ARTPACKS[i])
 #elif defined(MUSE_PIXEL_HAVE_ART)
@@ -947,12 +960,57 @@ static const muse_pixel_artpack_t *const s_pack_list[] = { &s_legacy_pack };
 static int s_active_idx = -2;   /* -2: default unresolved; -1: Built-in */
 static const muse_pixel_artpack_t *s_active;   /* NULL: Built-in */
 
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+/* Reads, checks and decodes pack `index` (no lock held: the slow part).
+ * NULL when its blob is missing, stale (CRC) or malformed, or PSRAM is
+ * short; the caller keeps what it had. */
+static const muse_pixel_artpack_t *pack_load(int index)
+{
+    const muse_pack_meta_t *m = &MUSE_PACK_META[index];
+    int64_t t0 = muse_pack_now_us();
+    uint8_t *blob = muse_pack_blob_read(m);
+    int64_t t1 = muse_pack_now_us();
+    const muse_pixel_artpack_t *pk = NULL;
+    if (blob && muse_pack_crc32(blob, m->blob_len) == m->blob_crc) {
+        pk = muse_pack_decode(m, blob, m->blob_len, muse_pack_alloc);
+    }
+    int64_t t2 = muse_pack_now_us();
+    muse_pack_free(blob);
+    muse_pack_report(m->desc->name, pk != NULL, (unsigned)m->blob_len,
+                     (unsigned)(((sizeof(muse_pixel_artpack_t) + 3u) & ~3u) + m->tables_bytes), t1 - t0, t2 - t1);
+    return pk;
+}
+
+/* Makes a decoded pack the active one. Frames hold the lock for their
+ * whole draw, so once the pointer is swapped no frame can still be
+ * reading the block it replaces: that one is freed. */
+static void pack_swap(int index, const muse_pixel_artpack_t *pk)
+{
+    muse_pack_lock();
+    const muse_pixel_artpack_t *old = s_active;
+    s_active_idx = index;
+    s_active = pk;
+    muse_pack_unlock();
+    if (old) muse_pack_free((void *)old);
+}
+#endif
+
 static void artpack_resolve(void)
 {
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+    if (s_active_idx != -2) return;
+    muse_pack_lock();   /* recursive: a frame resolves with the lock already held */
+    if (s_active_idx == -2) {
+        const muse_pixel_artpack_t *pk = MUSE_PACK_COUNT > 0 ? pack_load(0) : NULL;
+        pack_swap(pk ? 0 : -1, pk);   /* a failed default shows Built-in rather than retrying every frame */
+    }
+    muse_pack_unlock();
+#else
     if (s_active_idx == -2) {
         s_active_idx = MUSE_PACK_COUNT > 0 ? 0 : -1;
         s_active = s_active_idx >= 0 ? MUSE_PACK_AT(s_active_idx) : NULL;
     }
+#endif
 }
 
 /* The descriptor the stamp code reads: the active pack, or Built-in's. */
@@ -982,10 +1040,23 @@ uint32_t muse_pixel_artpack_hash(int index)
     return index >= 0 && index < MUSE_PACK_COUNT ? MUSE_PACK_AT(index)->pack_hash : 0;
 }
 
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+/* Readers outside a frame hold the lock while they read the decoded block
+ * (a switch frees the old one). */
+#define PACK_LOCK() muse_pack_lock()
+#define PACK_UNLOCK() muse_pack_unlock()
+#else
+#define PACK_LOCK() ((void)0)
+#define PACK_UNLOCK() ((void)0)
+#endif
+
 uint32_t muse_pixel_artpack_active_hash(void)
 {
     artpack_resolve();
-    return s_active ? s_active->pack_hash : s_builtin_pack.pack_hash;
+    PACK_LOCK();
+    uint32_t h = s_active ? s_active->pack_hash : s_builtin_pack.pack_hash;
+    PACK_UNLOCK();
+    return h;
 }
 
 int muse_pixel_artpack_active(void)
@@ -996,19 +1067,25 @@ int muse_pixel_artpack_active(void)
 
 bool muse_pixel_artpack_framing(int *px, int *y)
 {
+    PACK_LOCK();
     const muse_pixel_artpack_t *pk = cur_pack();
-    if (!pk || !pk->frame_px) {
-        return false;
+    bool framed = pk && pk->frame_px;
+    if (framed) {
+        *px = pk->frame_px;
+        *y = pk->frame_y;
     }
-    *px = pk->frame_px;
-    *y = pk->frame_y;
-    return true;
+    PACK_UNLOCK();
+    return framed;
 }
 
 const char *muse_pixel_artpack_active_name(void)
 {
     artpack_resolve();
-    return s_active ? s_active->name : MUSE_PIXEL_ARTPACK_BUILTIN_NAME;
+    PACK_LOCK();
+    /* The name is the descriptor's string literal (rodata), not the block. */
+    const char *name = s_active ? s_active->name : MUSE_PIXEL_ARTPACK_BUILTIN_NAME;
+    PACK_UNLOCK();
+    return name;
 }
 
 bool muse_pixel_artpack_select(int index)
@@ -1029,8 +1106,20 @@ bool muse_pixel_artpack_select(int index)
     if (index < 0 || index >= MUSE_PACK_COUNT) {
         return false;
     }
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+    if (index == s_active_idx && s_active) {
+        return true;   /* already decoded: nothing to do */
+    }
+    /* Decode once, at the switch, outside the lock; then swap. */
+    const muse_pixel_artpack_t *pk = pack_load(index);
+    if (!pk) {
+        return false;   /* logged; the current pack stays */
+    }
+    pack_swap(index, pk);
+#else
     s_active_idx = index;
     s_active = MUSE_PACK_AT(index);
+#endif
     return true;
 }
 
@@ -2642,7 +2731,22 @@ static void draw_verbatim_frame(const muse_pixel_artpack_t *pk,
     }
 }
 
+#if defined(MUSE_PIXEL_PACK_BLOBS)
+/* A frame holds the pack lock for its whole draw: a switch can swap the
+ * active pack and free the old block only between frames. */
+static void render_frame(const muse_pose_t *p);
+
 void muse_pixel_render(const muse_pose_t *p)
+{
+    muse_pack_lock();
+    render_frame(p);
+    muse_pack_unlock();
+}
+
+static void render_frame(const muse_pose_t *p)
+#else
+void muse_pixel_render(const muse_pose_t *p)
+#endif
 {
     static muse_speaking_t speech;
     s_frame_count++;

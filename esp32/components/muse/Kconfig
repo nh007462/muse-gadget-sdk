@@ -58,6 +58,21 @@ menu "Muse"
             Without avatar sync, the avatar face's stored picture is the
             pack's source and the Watch face's Pixel choice shows the pack.
 
+    config MUSE_PIXEL_PACK_BLOBS
+        bool "Avatar art packs as compressed blobs in the packs partition"
+        default n
+        help
+            The registry's art packs (avatar/muse_pixel_artpacks.h) are
+            built into packs.bin (tools/muse/pack_build.py: drawn regions,
+            shared tables once, expression deltas, RLE) and flashed to a
+            `packs` data partition (subtype 0x50) instead of rodata. With
+            code and rodata running from PSRAM, every rodata byte is a PSRAM
+            byte (audit O-01): only the active pack is decoded, once, at the
+            switch, into one PSRAM block. Needs a partition table with a
+            `packs` partition (partitions_muse_spiral.csv); without it, or
+            with a stale packs.bin (CRC), the avatar shows the Built-in face
+            and logs an ERROR.
+
     config MUSE_AVATAR_ANIMATIONS
         bool "Experimental phone-avatar clip playback"
         depends on MUSE_AVATAR_SYNC && (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32S31 || IDF_TARGET_ESP32P4)

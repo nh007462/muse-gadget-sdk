@@ -35,12 +35,19 @@ EXPECT = {
     'MUSE_REALTIME_VOICE': True,
     'MUSE_CJK_FONT': True,
     'SPIRAM_XIP_FROM_PSRAM': True,
-    'SPIRAM_MALLOC_RESERVE_INTERNAL': 0,   # the 64 KB floor is HOMEHUB_DMA_RESERVE_KB (main.c); upstream forbids both (M-04),
+    'SPIRAM_MALLOC_RESERVE_INTERNAL': 0,   # the 64 KB floor is HOMEHUB_DMA_RESERVE_KB (main.c); upstream forbids both (M-04)
     'MBEDTLS_SSL_OUT_CONTENT_LEN': 4096,
-    'ESPTOOLPY_FLASHSIZE': '32MB',   # verified: IDF asserts at boot on a chip smaller than the header (O-05),
+    'ESPTOOLPY_FLASHSIZE': '32MB',   # verified: IDF asserts at boot on a chip smaller than the header (O-05)
     'PM_PROFILING': False,
     'MUSE_MP3_SELFTEST': False,
-    'LV_FONT_MONTSERRAT_48': True,   # used: muse_type.c builtin time font (O-07),
+    'LV_FONT_MONTSERRAT_48': True,   # used: muse_type.c builtin time font (O-07)
+    # O-04: one draw unit. With LV_OS_NONE (this line) the option is not
+    # offered (depends on !LV_OS_NONE) and LVGL's own default is 1, so the
+    # resolved value is null; 1 is accepted for a line that turns an OS on.
+    'LV_DRAW_SW_DRAW_UNIT_CNT': (None, 1),
+    # O-01 pack half: packs as blobs in the packs partition (2026-12-14)
+    'MUSE_PIXEL_PACK_BLOBS': True,
+    'PARTITION_TABLE_CUSTOM_FILENAME': 'partitions_muse_spiral.csv',
 }
 
 LINE = re.compile(r'^(CONFIG_[A-Za-z0-9_]+)=(.*)$')
@@ -92,6 +99,8 @@ def check(sdkconfig_json):
         got = cfg.get(k)
         if v is False:
             ok = not got
+        elif isinstance(v, tuple):
+            ok = got in v
         else:
             ok = got == v
         print('%-34s %-10s %s' % (k, json.dumps(got), 'ok' if ok else 'MISMATCH (want %s)' % json.dumps(v)))
