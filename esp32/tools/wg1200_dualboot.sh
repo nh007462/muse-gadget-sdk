@@ -29,27 +29,71 @@
 #   - partition-table (0x00C000, 4 KB)   - stock layout + muse_nvs at 0xF21000
 #   - otadata         (0x013000, 8 KB)   - boot selector (ota_1 <-> ota_0/factory)
 #   - ota_1           (0x820000, 4 MB)   - Muse Gadget firmware
+#
+# Every command that writes to the unit (and backup, before it saves anything)
+# first reads its partition table and stops unless it is the stock WG1200
+# table, or that table with muse_nvs. install also stops, before esptool runs,
+# unless each file it writes fits where it goes, and when ota_1 holds anything
+# but Muse (stock WeatherXM firmware, which the unit may be running) unless a
+# backup of this chip with everything it writes matches the unit. The work on
+# the unit is tools/wg1200_unit.py's, over one esptool connection per command,
+# so the unit checked is the unit written.
 
 set -euo pipefail
 umask 077   # backups hold the unit's certificate, NVS and NVS key: private
 
 CMD=${1:-help}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BUILD_DIR=${BUILD_DIR:-"$ROOT/build-muse-wxm-wg1200"}
-BACKUP_DIR=${BACKUP_DIR:-"$ROOT/../backups/wg1200_stock_backup"}
+CHECKOUT=$(cd -P "$ROOT/.." && pwd)
+# board.sh's build directory for the options set (MUSE_BENCH=1: the -bench one).
+BUILD_DIR=${BUILD_DIR:-$("$ROOT/tools/muse/board.sh" dir wg1200)}
+BACKUP_DIR=${BACKUP_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/muse-gadgets/wg1200-backups}
 BAUD=${BAUD:-460800}
 SIGNING_KEY=${WXM_SIGNING_KEY:-}
 
+# The port given (or PORT), else the one WG1200 on USB; a USB serial number
+# picks one of several.
 resolve_port() {
-    if [ -n "${1:-}" ]; then
-        echo "$1"
-        return 0
+    local pick=${1:-${PORT:-}}
+    python3 "$ROOT/tools/muse/ports.py" wg1200 ${pick:+"$pick"}
+}
+
+real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+
+# The backups hold the unit's private certificate, NVS and NVS key: never in
+# the checkout, which gets committed, copied and shared.
+check_backup_dir() {
+    case "$(real_path "$BACKUP_DIR")/" in
+        "$CHECKOUT"/*)
+            echo "Error: BACKUP_DIR $BACKUP_DIR is inside the checkout; keep the unit's backup outside it (default: ~/.local/share/muse-gadgets/wg1200-backups)." >&2
+            exit 1 ;;
+    esac
+}
+
+# Images and the files written beside them never go where git would track
+# them: board.sh's build-* directories are ignored, the rest of the checkout
+# isn't.
+check_build_dir() {
+    local dir
+    dir=$(real_path "$BUILD_DIR")
+    case "$dir/" in "$CHECKOUT"/*) ;; *) return 0 ;; esac
+    if git -C "$CHECKOUT" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+        ! git -C "$CHECKOUT" check-ignore -q -- "$dir/muse-gadget.bin"; then
+        echo "Error: BUILD_DIR $BUILD_DIR is a directory git tracks in the checkout; use board.sh's build directory or one outside the checkout." >&2
+        exit 1
     fi
-    if [ -n "${PORT:-}" ]; then
-        echo "$PORT"
-        return 0
+}
+
+# Stops unless file $1 is no bigger than $2 bytes, the room at its offset: an
+# image past ota_1's end would overwrite nvs_key at 0xC20000, a table past its
+# sector esp_secure_cert at 0xD000.
+check_fits() {
+    local size
+    size=$(wc -c < "$1" | tr -d ' ')
+    if [ "$size" -gt "$(($2))" ]; then
+        echo "Error: $1 is $size bytes, more than the $3 holds ($(($2)) bytes); nothing written." >&2
+        exit 1
     fi
-    python3 "$ROOT/tools/muse/ports.py" wg1200
 }
 
 activate_idf() {
@@ -65,39 +109,15 @@ activate_idf() {
     command -v idf.py >/dev/null 2>&1 || { echo "Error: idf.py not found in PATH; activate ESP-IDF v6.0.3 first." >&2; exit 1; }
 }
 
-make_otadata_slot() {
-    local slot=$1
-    local out=$2
-    python3 - "$slot" "$out" << 'PY'
-import sys, struct, binascii
-
-slot = int(sys.argv[1])  # 0 for ota_0, 1 for ota_1, -1 for factory
-out_path = sys.argv[2]
-
-def make_entry(seq):
-    seq_bytes = struct.pack("<I", seq)
-    crc = binascii.crc32(seq_bytes, 0xFFFFFFFF) & 0xFFFFFFFF
-    entry = struct.pack("<I20sII", seq, b"\xff" * 20, 0x00000002, crc)
-    return entry + b"\xff" * (4096 - len(entry))
-
-if slot < 0:
-    data = b"\xff" * 8192
-elif slot == 0:
-    data = make_entry(3) + make_entry(2)
-else:
-    data = make_entry(1) + make_entry(2)
-
-with open(out_path, "wb") as f:
-    f.write(data)
-PY
-}
-
+# Signs the build's image with WXM_SIGNING_KEY into $1 (default: the build
+# directory's muse-gadget-signed.bin) and prints its path; without a key, prints
+# the build's image.
 sign_if_key_set() {
     local src_bin="$BUILD_DIR/muse-gadget-unsigned.bin"
     [ -f "$src_bin" ] || src_bin="$BUILD_DIR/muse-gadget.bin"
     if [ -n "$SIGNING_KEY" ]; then
         [ -f "$SIGNING_KEY" ] || { echo "Error: WXM_SIGNING_KEY not found at $SIGNING_KEY" >&2; exit 1; }
-        local signed_bin="$BUILD_DIR/muse-gadget-signed.bin"
+        local signed_bin="${1:-$BUILD_DIR/muse-gadget-signed.bin}"
         # Callers capture stdout as the image path, so espsecure.py's own output
         # goes to stderr. Command substitutions do not inherit `set -e` in
         # bash, so each step fails explicitly.
@@ -111,37 +131,18 @@ sign_if_key_set() {
     fi
 }
 
-# esptool v5 reads one region per read_flash call.
-backup_region() {
-    local offset=$1
-    local size=$2
-    local out=$3
-    python3 -m esptool --chip esp32s3 -p "$TARGET_PORT" -b "$BAUD" --no-stub read_flash \
-        "$offset" "$size" "$out"
-    if [ "$(wc -c < "$out" | tr -d ' ')" != "$((size))" ]; then
-        echo "Error: $out is not $((size)) bytes; backup incomplete." >&2
-        exit 1
-    fi
-}
+UNIT=("python3" "$ROOT/tools/wg1200_unit.py")
 
 case "$CMD" in
     backup)
+        check_backup_dir
         activate_idf
         TARGET_PORT=$(resolve_port "${2:-}")
-        mkdir -p "$BACKUP_DIR"
-        chmod 700 "$BACKUP_DIR"
-        echo "Backing up WG1200 identity and boot partitions from $TARGET_PORT to $BACKUP_DIR..."
-        backup_region 0x000000 0x16000 "$BACKUP_DIR/low_flash_0x0_to_0x16000.bin"
-        backup_region 0x00C000 0x01000 "$BACKUP_DIR/partition-table.bin"
-        backup_region 0x00D000 0x02000 "$BACKUP_DIR/esp_secure_cert.bin"
-        backup_region 0x00F000 0x04000 "$BACKUP_DIR/nvs.bin"
-        backup_region 0x013000 0x02000 "$BACKUP_DIR/otadata.bin"
-        backup_region 0x015000 0x01000 "$BACKUP_DIR/phy_init.bin"
-        backup_region 0xC20000 0x01000 "$BACKUP_DIR/nvs_key.bin"
-        echo "Backup saved in $BACKUP_DIR"
+        "${UNIT[@]}" backup "$TARGET_PORT" "$BAUD" "$BACKUP_DIR"
         ;;
 
     build)
+        check_build_dir
         "$ROOT/tools/muse/board.sh" build wg1200
         if [ -n "$SIGNING_KEY" ]; then
             activate_idf
@@ -151,63 +152,44 @@ case "$CMD" in
         ;;
 
     install)
+        check_build_dir
         activate_idf
         TARGET_PORT=$(resolve_port "${2:-}")
         if [ ! -f "$BUILD_DIR/muse-gadget.bin" ]; then
             echo "Error: $BUILD_DIR/muse-gadget.bin not found. Run '$0 build' (or 'tools/muse/board.sh build wg1200') first." >&2
             exit 1
         fi
-        IMAGE_TO_FLASH=$(sign_if_key_set)
-        OTADATA_OTA1="$BUILD_DIR/otadata_ota1.bin"
-        make_otadata_slot 1 "$OTADATA_OTA1"
-        echo "Installing dual-boot partition table (0xC000), otadata -> ota_1 (0x13000), and Muse -> ota_1 (0x820000) on $TARGET_PORT..."
-        python3 -m esptool --chip esp32s3 -p "$TARGET_PORT" -b "$BAUD" --no-stub \
-            --before default_reset --after hard_reset write_flash \
-            0x00C000 "$BUILD_DIR/partition_table/partition-table.bin" \
-            0x013000 "$OTADATA_OTA1" \
-            0x820000 "$IMAGE_TO_FLASH"
-        echo "Muse Gadget installed in ota_1 (0x820000); WeatherXM partitions (factory, ota_0, certs, NVS) untouched."
+        if ! "${UNIT[@]}" check-table "$BUILD_DIR/partition_table/partition-table.bin" installed; then
+            echo "Error: $BUILD_DIR/partition_table/partition-table.bin isn't the WG1200 dual-boot table; build it with 'tools/muse/board.sh build wg1200'." >&2
+            exit 1
+        fi
+        check_fits "$BUILD_DIR/partition_table/partition-table.bin" 0x1000 "partition table's sector at 0xC000"
+        # This install's own signed copy: another install sharing the build
+        # directory can't replace it between the check and the write.
+        SIGN_DIR=$(mktemp -d)
+        trap 'rm -rf "$SIGN_DIR"' EXIT
+        IMAGE_TO_FLASH=$(sign_if_key_set "$SIGN_DIR/muse-gadget-signed.bin")
+        check_fits "$IMAGE_TO_FLASH" 0x400000 "ota_1 partition at 0x820000"
+        WG1200_SCRIPT="$0" "${UNIT[@]}" install "$TARGET_PORT" "$BAUD" \
+            "$BUILD_DIR/partition_table/partition-table.bin" "$IMAGE_TO_FLASH" "$BACKUP_DIR"
         ;;
 
     boot-weatherxm)
+        check_build_dir
         activate_idf
         TARGET_PORT=$(resolve_port "${2:-}")
-        mkdir -p "$BUILD_DIR"
-        HDR_OTA0="$BUILD_DIR/ota0_hdr.bin"
-        python3 -m esptool --chip esp32s3 -p "$TARGET_PORT" -b "$BAUD" --no-stub \
-            read_flash 0x420000 0x120 "$HDR_OTA0" >/dev/null 2>&1 || true
-        SLOT=$(python3 - "$HDR_OTA0" << 'PY'
-import sys
-try:
-    b = open(sys.argv[1], "rb").read()
-    proj = b[0x50:0x70].split(b"\x00", 1)[0].decode("ascii", "ignore").lower()
-    print("0" if proj.startswith(("wg1", "weatherxm", "wxm")) else "-1")
-except Exception:
-    print("-1")
-PY
-)
-        OTADATA_WXM="$BUILD_DIR/otadata_wxm.bin"
-        make_otadata_slot "$SLOT" "$OTADATA_WXM"
-        python3 -m esptool --chip esp32s3 -p "$TARGET_PORT" -b "$BAUD" --no-stub \
-            --before default_reset --after hard_reset write_flash \
-            0x013000 "$OTADATA_WXM"
-        echo "WG1200 boot selector switched to WeatherXM ($([ "$SLOT" = "0" ] && echo ota_0 || echo factory))."
+        "${UNIT[@]}" boot-weatherxm "$TARGET_PORT" "$BAUD"
         ;;
 
     boot-muse)
+        check_build_dir
         activate_idf
         TARGET_PORT=$(resolve_port "${2:-}")
-        mkdir -p "$BUILD_DIR"
-        OTADATA_OTA1="$BUILD_DIR/otadata_ota1.bin"
-        make_otadata_slot 1 "$OTADATA_OTA1"
-        python3 -m esptool --chip esp32s3 -p "$TARGET_PORT" -b "$BAUD" --no-stub \
-            --before default_reset --after hard_reset write_flash \
-            0x013000 "$OTADATA_OTA1"
-        echo "WG1200 boot selector switched to Muse Gadget (ota_1)."
+        "${UNIT[@]}" boot-muse "$TARGET_PORT" "$BAUD"
         ;;
 
     *)
-        echo "Usage: $0 {backup|build|install|boot-weatherxm|boot-muse} [serial-port]"
+        echo "Usage: $0 {backup|build|install|boot-weatherxm|boot-muse} [port|serial-number]"
         exit 1
         ;;
 esac

@@ -73,12 +73,12 @@ if(CONFIG_MUSE_ENABLED)
         if(CONFIG_MUSE_AVATAR_WHITE_MATTE)
             list(APPEND srcs "muse_avatar_matte.c")
         endif()
-        if(CONFIG_MUSE_PIXEL_AVATAR)
-            list(APPEND srcs "muse_pixel_art.c")
-        endif()
         if(CONFIG_MUSE_UI_THEME)
             list(APPEND srcs "muse_avatar_background.c" "muse_avatar_theme.c")
         endif()
+    endif()
+    if(CONFIG_MUSE_PIXEL_AVATAR)
+        list(APPEND srcs "muse_pixel_art.c")
     endif()
     if(CONFIG_MUSE_MOTION_GESTURES)
         list(APPEND srcs "muse_motion.c" "muse_motion_core.c" "boards/qmi8658_motion.c")
@@ -206,8 +206,14 @@ if(CONFIG_MUSE_ENABLED)
     if(CONFIG_MUSE_BOARD_WAVESHARE_S3_175C OR CONFIG_MUSE_BOARD_WAVESHARE_S3_175)
         # One driver: the 1.75 differs only in pins (its BSP's) and its PWR key.
         list(APPEND srcs "boards/board_waveshare_s3_175c.c" "boards/muse_lcd_bands.c")
-    elseif(CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST)
-        list(APPEND srcs "boards/board_ostb_echoear_2st.c")
+    elseif(CONFIG_MUSE_BOARD_OSTB_ECHOEAR_2ST OR CONFIG_MUSE_BOARD_ESP_VOCAT_1_2)
+        list(APPEND srcs "boards/board_echoear.c")
+        if(CONFIG_MUSE_BOARD_ESP_VOCAT_1_2)
+            list(APPEND srcs "boards/vocat_touch_idf.c" "boards/two_pad_gestures.c")
+        endif()
+        if(CONFIG_MUSE_BOARD_ESP_VOCAT_1_2 AND CONFIG_CAPABILITIES_REGISTRY)
+            list(APPEND srcs "boards/bmi270_device.c" "boards/imu_events.c")
+        endif()
     elseif(CONFIG_MUSE_BOARD_RETERMINAL_STICKY)
         list(APPEND srcs "boards/board_reterminal_sticky.c")
         list(APPEND srcs "boards/board_reterminal_sticky_eink.cpp")
@@ -215,6 +221,8 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "boards/board_waveshare_s3_216.c" "boards/muse_lcd_bands.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_206)
         list(APPEND srcs "boards/board_waveshare_s3_206.c" "boards/muse_lcd_bands.c")
+    elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_RLCD42)
+        list(APPEND srcs "boards/board_waveshare_s3_rlcd42.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_185B)
         list(APPEND srcs "boards/board_waveshare_s3_185b.c" "boards/muse_lcd_bands.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_185C)
@@ -227,6 +235,8 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "boards/board_waveshare_s3_146.c" "boards/muse_lcd_bands.c")
     elseif(CONFIG_MUSE_BOARD_LILYGO_S3_AMOLED_175)
         list(APPEND srcs "boards/board_lilygo_s3_amoled_175.c" "boards/muse_lcd_bands.c")
+    elseif(CONFIG_MUSE_BOARD_LILYGO_T_EMBED_CC1101)
+        list(APPEND srcs "boards/board_lilygo_t_embed_cc1101.c")
     elseif(CONFIG_MUSE_BOARD_ESP_MOSAICO)
         list(APPEND srcs "boards/board_esp_mosaico.c" "boards/muse_lcd_bands.c")
         if(CONFIG_MUSE_MOSAICO_CAMERA)
@@ -269,10 +279,14 @@ if(CONFIG_MUSE_ENABLED)
             # BMI270 registry/lifecycle adapter; vendor driver is a gated managed dependency.
             list(APPEND srcs "boards/bmi270_device.c" "boards/imu_events.c")
         endif()
+    elseif(CONFIG_MUSE_BOARD_SEEED_WIO_TRACKER_L2)
+        list(APPEND srcs "boards/board_seeed_wio_tracker_l2.c")
     elseif(CONFIG_MUSE_BOARD_SEEED_XIAO_S3_147)
         list(APPEND srcs "boards/board_seeed_xiao_s3_147.c")
     elseif(CONFIG_MUSE_BOARD_M5STACK_CORES3 OR CONFIG_MUSE_BOARD_M5STACK_CORES3LITE)
         list(APPEND srcs "boards/board_m5stack_cores3.c")
+    elseif(CONFIG_MUSE_BOARD_M5STACK_STACKCHAN)
+        list(APPEND srcs "boards/board_m5stack_stackchan.c")
     elseif(CONFIG_MUSE_BOARD_M5STACK_CORE2)
         list(APPEND srcs "boards/board_m5stack_core2.c")
     elseif(CONFIG_MUSE_BOARD_FNK0104B)
@@ -296,6 +310,7 @@ if(CONFIG_MUSE_ENABLED)
             "boards/board_wxm_wg1200.c"
             "wxm_boot_mgr.c"
             "wg1200_card_prompt.c"
+            "wg1200_station_gps.c"
             "wg1200_weather.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_P4_LCD35)
         list(APPEND srcs "boards/board_waveshare_p4_lcd35.c")
@@ -310,6 +325,8 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "boards/board_waveshare_s3_lcd19.c")
     elseif(CONFIG_MUSE_BOARD_WAVESHARE_S3_LCD_35)
         list(APPEND srcs "boards/board_waveshare_s3_lcd_35.c")
+    elseif(CONFIG_MUSE_BOARD_OPENGND_SKU01)
+        list(APPEND srcs "boards/board_opengnd_sku01.c")
     endif()
     if(CONFIG_MUSE_VIDEO OR CONFIG_MUSE_AVATAR_ANIMATIONS)
         list(APPEND srcs "muse_vdec.c")
@@ -387,6 +404,10 @@ set(muse_priv_requires
     # The Sticky's microSD (CONFIG_MUSE_STICKY_SD). Requirements are resolved
     # before Kconfig values exist, so these can't depend on it; only the code does.
     fatfs esp_driver_sdspi sdmmc cjson lwip)
+# The ESP-VoCat's capacitive pad peripheral exists on ESP32-S3.
+if(IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND muse_priv_requires esp_driver_touch_sens)
+endif()
 list(APPEND muse_priv_requires camera)
 # The P4 camera's JPEG encoder; Kconfig is not loaded yet when requirements expand.
 if(IDF_TARGET STREQUAL "esp32p4")
@@ -432,16 +453,44 @@ if(CONFIG_MUSE_UI_FREEINK)
     set_source_files_properties("fonts/muse_font_cjk_16.c" PROPERTIES
         COMPILE_OPTIONS "-I${COMPONENT_DIR}/eink/lvgl_font")
 elseif(CONFIG_MUSE_ENABLED)
+    # The UI's LVGL must be the lvgl/lvgl component, the one the fixes below
+    # reach: LVGL in a component of another name stops the build
+    # (cmake/lvgl_component.cmake).
+    include("${COMPONENT_DIR}/../../cmake/lvgl_component.cmake")
+    if(NOT CMAKE_SCRIPT_MODE_FILE AND COMMAND idf_build_get_property)
+        muse_lvgl_check_component()
+    endif()
     # LVGL spins forever on a failed assert unless LV_ASSERT_HANDLER is set,
     # which its Kconfig can't do. Abort, so the panic handler prints a backtrace
     # and reboots. PUBLIC reaches LVGL and every file that includes lvgl.h.
+    # (LVGL 9.6 takes the header for it as LV_ASSERT_CUSTOM_INCLUDE.)
     idf_component_get_property(lvgl_lib lvgl__lvgl COMPONENT_LIB)
     target_compile_definitions(${lvgl_lib} PUBLIC
-        "LV_ASSERT_HANDLER_INCLUDE=<stdlib.h>"
+        "LV_ASSERT_USE_CUSTOM_INCLUDE=1"
+        "LV_ASSERT_CUSTOM_INCLUDE=<stdlib.h>"
         "LV_ASSERT_HANDLER=abort()\;")
     if(CONFIG_LV_USE_PROFILER)
         # LV_PROFILER_INCLUDE names muse_lv_profiler.h: LVGL and everything
         # that includes lvgl.h needs to find it.
         target_include_directories(${lvgl_lib} PUBLIC "${COMPONENT_DIR}/lvprof")
+    endif()
+    # LVGL 9.6 reads outside a transformed image (cmake/lvgl_transform_fix.cmake).
+    # Here rather than in the application's CMakeLists.txt, so a product that
+    # builds these components through cmake/project.cmake
+    # (docs/product-integration.md) is fixed too.
+    include("${COMPONENT_DIR}/../../cmake/lvgl_transform_fix.cmake")
+    # And sizes a draw buffer in 32 bits (cmake/lvgl_draw_buf_fix.cmake).
+    include("${COMPONENT_DIR}/../../cmake/lvgl_draw_buf_fix.cmake")
+    # esp_lvgl_adapter 0.6.4's ESP32-P4 PPA bridge includes LVGL's public
+    # headers from src/, which LVGL 9.6 deprecates with a #warning: keep that
+    # a warning in the adapter, not an error. Here rather than in the
+    # application's CMakeLists.txt, so a product that builds these components
+    # through cmake/project.cmake (docs/product-integration.md) gets it too.
+    if(COMMAND idf_build_get_property)   # not when tests/ read this file with plain CMake
+        idf_build_get_property(_muse_components BUILD_COMPONENTS)
+        if(espressif__esp_lvgl_adapter IN_LIST _muse_components)
+            idf_component_get_property(_muse_adapter_lib espressif__esp_lvgl_adapter COMPONENT_LIB)
+            target_compile_options(${_muse_adapter_lib} PRIVATE -Wno-error=cpp)
+        endif()
     endif()
 endif()

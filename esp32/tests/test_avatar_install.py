@@ -538,6 +538,10 @@ class SameConfiguration(unittest.TestCase):
             avatar.build_candidate(str(self.src), "s3", os.path.join(self.tmp, "work"))
         self.assertEqual(self.seen["sdkconfig"], yours)
 
+    def test_echoear_compatibility_aliases_resolve_one_running_profile(self):
+        for name, key in (("Espressif ESP-VoCat v1.2", "esp-vocat-1.2"), ("OSTB EchoEar-2ST", "echoear")):
+            self.assertEqual(avatar.running_board({"board": name}), key)
+
     def test_profile_env_follows_board_sh(self):
         # board.sh's own build directory code, run in bash with every combination of the options it or avatar.py
         # reads (and each one alone at 0 and empty), names the directory build_dir does whenever board.sh builds it.
@@ -805,7 +809,7 @@ class TreeCopy(unittest.TestCase):
             for rel in ("main/app.c", "components/muse/muse_ui.c", "build-muse-x/app.bin", "managed_components/c/x",
                         "dependencies.lock", "components/muse/avatar/muse_pixel.c",
                         "components/muse/avatar/muse_pixel.c.prev", "tmp/x", ".cache/clangd/x", "gifs/idle.gif",
-                        "../protocols/mgcommands.h", "../portable/s/src/s.c", "../xplat/tinyh264/src/h.c",
+                        "../protocols/mgcommands.h", "../xplat/mg_rng/src/s.c", "../xplat/tinyh264/src/h.c",
                         "../xplat/tests/build/h.o", "../protocols/__pycache__/x.pyc", "../linux/src/x.py"):
                 Path(src, rel).parent.mkdir(parents=True, exist_ok=True)
                 Path(src, rel).write_text(rel)
@@ -815,8 +819,8 @@ class TreeCopy(unittest.TestCase):
             out = Path(tmp, "copy")
             self.assertEqual(dest, str(out / "esp32"))
             got = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
-            self.assertEqual(got, ["esp32/components/muse/muse_ui.c", "esp32/main/app.c", "portable/s/src/s.c",
-                                   "protocols/mgcommands.h", "xplat/tinyh264/src/h.c"])
+            self.assertEqual(got, ["esp32/components/muse/muse_ui.c", "esp32/main/app.c", "protocols/mgcommands.h",
+                                   "xplat/mg_rng/src/s.c", "xplat/tinyh264/src/h.c"])
 
     def test_a_tree_without_the_sdk_beside_it_stops_before_copying(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -826,7 +830,7 @@ class TreeCopy(unittest.TestCase):
             with mock.patch.object(avatar, "ROOT", str(src)), self.assertRaises(avatar.Stop) as stop:
                 avatar.copy_tree(os.path.join(tmp, "copy"))
             self.assertEqual(stop.exception.code, 2)
-            self.assertIn("portable/, xplat/", str(stop.exception))
+            self.assertIn("xplat/", str(stop.exception))
             self.assertFalse(Path(tmp, "copy").exists())
 
     def test_the_copy_has_every_path_outside_esp32_the_build_names(self):

@@ -104,6 +104,8 @@ static const char *TAG = "board";
 #define LCD_D1 GPIO_NUM_42
 #define LCD_D2 GPIO_NUM_46
 #define LCD_D3 GPIO_NUM_45
+#define LCD_PCLK_HZ (80 * 1000 * 1000)   /* QSPI write clock on the StopWatch (M5GFX's) */
+#define LCD_TE GPIO_NUM_38          /* OLED_TE (M5's StopWatch pin map: G38) */
 #define DRAW_BUF_LINES 118         /* four bands to the screen (muse_lcd_bands.h) */
 #define LCD_CHUNK_BYTES (LCD_RES * 8 * 2)
 #define LCD_LEVEL_BOOT 0xA0        /* M5GFX's brightness, until the UI sets its own */
@@ -122,11 +124,20 @@ static const char *TAG = "board";
 #define CODEC_ARM_MS 30            /* M5Unified arms capture at +30/60/90 ms of running I2S clock */
 #define ES8311_REG_SYSTEM 0x0D     /* 0x01: analog circuitry powered up */
 
-/* Yellow is the talk button in every build (matching its
- * rim icons) and blue the speaker button, which also
- * hangs up a Wi-Fi realtime call (muse_input.c). */
+/* With live calls (CONFIG_MUSE_REALTIME_VOICE) and on the Muse Gadgets BLE
+ * builds, yellow is the talk button (matching its rim icons) and blue the
+ * speaker button, which also hangs up a Wi-Fi realtime call (muse_input.c).
+ * Otherwise (the Wi-Fi build) blue talks and yellow mutes. */
+#if CONFIG_MUSE_REALTIME_VOICE || CONFIG_MUSE_GADGET_BLE_AUDIO || CONFIG_MUSE_GADGET_BLE_STANDALONE
+#define YELLOW_TALKS 1
 #define TALK_GPIO GPIO_NUM_2       /* KEYA / BtnA, yellow, upper left: talk */
 #define SPEAKER_GPIO GPIO_NUM_1    /* KEYB / BtnB, blue, upper right: speaker, hang up */
+#else
+#define YELLOW_TALKS 0
+#define TALK_GPIO GPIO_NUM_1       /* KEYB / BtnB, blue, upper right: talk */
+#define SPEAKER_GPIO GPIO_NUM_2    /* KEYA / BtnA, yellow, upper left: speaker */
+#endif
+#define SAFE_GPIO GPIO_NUM_2       /* KEYA / BtnA, yellow: SAFE mode's key in every build */
 
 #define TP_ADDR 0x15
 #define TP_REG_POINTS 0x02         /* finger count, then X and Y, 12 bits each */
@@ -678,16 +689,16 @@ static esp_err_t pmic_open(void)
     return add_device(PMIC_ADDR, 100000, &s_pmic);
 }
 
-/* SAFE mode's key: the talk key (KEYA, GPIO2), read raw. */
+/* SAFE mode's key: yellow (KEYA, GPIO2), read raw. */
 static bool safe_key(void)
 {
     static bool set;
     if (!set) {
         set = true;
-        gpio_set_direction(TALK_GPIO, GPIO_MODE_INPUT);
-        gpio_pullup_en(TALK_GPIO);
+        gpio_set_direction(SAFE_GPIO, GPIO_MODE_INPUT);
+        gpio_pullup_en(SAFE_GPIO);
     }
-    return gpio_get_level(TALK_GPIO) == 0;
+    return gpio_get_level(SAFE_GPIO) == 0;
 }
 
 /* SAFE mode skips init: the power chip keeps its settings across ESP32
@@ -831,11 +842,14 @@ static esp_err_t init(void)
     return ESP_OK;
 }
 
-/* M5GFX's Panel_StopWatch init, less the tearing line: COLMOD and MADCTL come
- * from the driver first. Brightness (0x51) and display on (0x29) follow in
- * panel_setup(), once the panel's memory is black. */
+/* M5GFX's Panel_StopWatch init, with the tearing line on: COLMOD and MADCTL
+ * come from the driver first. Brightness (0x51) and display on (0x29) follow
+ * in panel_setup(), once the panel's memory is black. */
 static const co5300_lcd_init_cmd_t s_lcd_init[] = {
     { 0x11, NULL, 0, 150 },                     /* sleep out */
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH
+    { 0x35, (uint8_t[]){ 0x00 }, 1, 0 },        /* tearing effect on, V-blank only: OLED_TE on G38 */
+#endif
     { 0xC4, (uint8_t[]){ 0x80 }, 1, 0 },
     { 0x53, (uint8_t[]){ 0x20 }, 1, 0 },        /* brightness control on */
 };
@@ -910,7 +924,12 @@ static lv_display_t *display_start(lv_indev_t **touch)
     if (spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) {
         return NULL;
     }
-    const esp_lcd_panel_io_spi_config_t io_cfg = CO5300_PANEL_IO_QSPI_CONFIG(LCD_CS, NULL, NULL);
+    esp_lcd_panel_io_spi_config_t io_cfg = CO5300_PANEL_IO_QSPI_CONFIG(LCD_CS, NULL, NULL);
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH
+    /* M5GFX's StopWatch spec writes the panel at 80 MHz (board_detect, specs::stopwatch bus_freq_write), not the
+     * driver's 40: a whole call video frame then goes out well inside a refresh. */
+    io_cfg.pclk_hz = LCD_PCLK_HZ;
+#endif
     if (esp_lcd_new_panel_io_spi(LCD_HOST, &io_cfg, &s_io) != ESP_OK) {
         return NULL;
     }
@@ -954,6 +973,12 @@ static lv_display_t *display_start(lv_indev_t **touch)
         return NULL;
     }
     lv_display_add_event_cb(disp, round_area, LV_EVENT_INVALIDATE_AREA, NULL);
+#if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH   /* (the TriviaPOD's pin map isn't published) */
+    /* Each band timed against the panel's scan (the 466x466 CO5300's phase, measured on the same glass on another
+     * board: the scan starts ~0.24 ms before TE's falling edge, 300 us used with margin). */
+    muse_lcd_bands_set_te_phase(300, "the 1.75-inch 466x466 CO5300");
+    muse_lcd_bands_set_te(LCD_TE);
+#endif
 
     tp_reset();
     *touch = lv_indev_create();
@@ -1455,12 +1480,20 @@ static const muse_board_t s_board = {
     .speaker_boost_db10 = 60,
     .power_button = "red bottom-left",
     .rim_controls = true,
+    .rim_talk_blue = !YELLOW_TALKS,
     /* Physical positions with USB down: blue ~2 o'clock, yellow ~10,
      * red ~7:30. All hint corners fit inside the 223 px inner rim. */
+#if YELLOW_TALKS
     .talk_button = "yellow top-left",
     .speaker_button = "blue top-right",
     .talk_hint = { LV_ALIGN_CENTER, -144, -110 },
     .speaker_hint = { LV_ALIGN_CENTER, 144, -110 },
+#else
+    .talk_button = "blue top-right",
+    .speaker_button = "yellow top-left",
+    .talk_hint = { LV_ALIGN_CENTER, 144, -110 },
+    .speaker_hint = { LV_ALIGN_CENTER, -144, -110 },
+#endif
     /* At the red key, 7:30 at r 190: the home's lowered Speaker
      * button would cover the old (-144, 110). */
     .power_hint = { LV_ALIGN_CENTER, -134, 134 },

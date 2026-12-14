@@ -43,6 +43,9 @@ void muse_ui_app_brightness(int pct);
 bool muse_ui_face_active(void);
 /* From any task: a vertical volume drag owns the current touch (no hold PTT). */
 bool muse_ui_volume_swiping(void);
+/* From any task, without waiting: the next frame shows the vertical volume
+ * indicator for a board's own volume control (a rotary crown). */
+void muse_ui_show_volume_hint(int volume);
 
 /* The face has the v1.0 home's screen hold region:
  * set once the UI is up, then constant. */
@@ -127,6 +130,8 @@ void muse_ui_notify_hide(void);
 void muse_ui_request_snapshot(void);
 /* The update card asks for its confirm press and is on show (muse_local_press_set_shown). Any task. */
 bool muse_ui_update_prompt_shown(void);
+/* A card that asks for a press or a code is up: pairing, an update, or the passcode keypad. Any task. */
+bool muse_ui_card_shown(void);
 #if CONFIG_LV_USE_SNAPSHOT
 /* Bench-only, from any task: select the touch tile without pretending a/s
  * are touch-menu navigation. No effect on non-touch boards. */

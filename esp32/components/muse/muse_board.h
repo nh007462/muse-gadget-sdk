@@ -33,6 +33,7 @@ typedef uint8_t lv_align_t;
 #include "lvgl.h"
 #endif
 
+#include "muse_capacitive_touch.h"
 #include "muse_charge_dark.h"
 #include "muse_charged.h"
 #include "muse_state.h"
@@ -100,6 +101,8 @@ typedef struct {
     double panel_w_mm;
     bool touch_talk;        /* on-screen mic supplies talk edges, alone or beside a talk button */
     bool keyboard;          /* dedicated menu navigation keys */
+    bool pairing_on_screen; /* a talk press never confirms pairing: the on-screen Confirm (or a confirm key) does */
+    bool app_touch_exit; /* show a firmware-owned Close control in the app view */
     const char *talk_button;    /* where the buttons are, for captions: "top" */
     const char *aux_button;     /* "bottom" */
     const char *wake_button;    /* wakes it from power off, if not aux_button: "K0" */
@@ -113,6 +116,9 @@ typedef struct {
     /* 466 px round-panel layout: dedicated 26-36 px rim icons, safe header chord
      * and central read-reply column. Requires all three hint positions/names. */
     bool rim_controls;
+    /* rim_controls: the blue key talks and the yellow one is the speaker, so the
+     * mic icon is blue and the speaker icon yellow; else the other way round. */
+    bool rim_talk_blue;
     /* The menu turns a right-edge aux button's hint on end, which LVGL draws
      * through a ~14 KB layer; set this where that's too much RAM (the C3) and
      * the hint lies flat on the menu's bar, left of the talk button's. */
@@ -246,6 +252,8 @@ typedef struct {
     /* Called every 10 ms from the input task (50 ms while the display is
      * paused, unless wait_buttons is set); returns MUSE_BTN_* edges. */
     unsigned (*poll_buttons)(void);
+    /* Optional capacitive edges and gestures, polled separately from keys. */
+    bool (*poll_capacitive_touch)(muse_capacitive_frame_t *frame);
     /* Display paused: returns once a button changes (waking the chip from
      * light sleep), the task is notified or timeout_ms passes, so the
      * buttons needn't be polled. NULL: polled. */
@@ -329,6 +337,8 @@ typedef struct {
 } muse_gpio_button_t;
 
 /* Active low, with the internal pull-up where the pad has one. */
+/* The GPIO ISR service, installed once whoever asks first (the buttons, a panel's tearing line). */
+esp_err_t muse_gpio_isr_service(void);
 esp_err_t muse_gpio_button_init(muse_gpio_button_t *b, gpio_num_t gpio);
 /* A SAFE key read raw (muse_board_t.safe_key: no init, from the boot's start): active low, an input with its
  * pull-up turned on at the first read (pull false: the board's own pull-up only, e.g. an ADC ladder's node). */

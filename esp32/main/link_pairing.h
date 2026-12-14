@@ -73,6 +73,8 @@ bool link_pairing_extend_provisioning_deadline(uint32_t generation);
 // Validate and commit the final local NVS marker under the pairing lock.
 // The callback must not perform network/BLE operations or re-enter pairing.
 bool link_pairing_commit_provisioning(uint32_t generation, bool (*commit)(void));
+// Whether generation's provisioning committed: a session a persistent Link keeps after auth_ok.
+bool link_pairing_session_committed(uint32_t generation);
 
 // Tokens bind deferred work to one handshake phase, including expiry cleanup.
 // Finished, physical confirmation, and provisioning invalidate earlier work
@@ -88,7 +90,8 @@ const char *link_pairing_sign_factory_test(void);
 // Returns NULL when no encrypted setup session is ready. Caller owns result.
 // A nonzero generation rejects stale work atomically with encryption; zero
 // retains the generic status API for the currently active session.
-char *link_pairing_encrypt_status(const char *status, uint32_t generation,
+// reason, when not NULL or "", adds why: {"type":"status","status":…,"reason":…}.
+char *link_pairing_encrypt_status(const char *status, const char *reason, uint32_t generation,
                                   uint32_t *record_generation);
 char *link_pairing_encrypt_json(const char *plain_json, uint32_t generation,
                                 uint32_t *record_generation);

@@ -22,10 +22,15 @@ static atomic_flag s_mount = ATOMIC_FLAG_INIT;
 /* Shared mount owner for avatar + Apps builds. Do not format existing data
  * after a failed mount. A blank partition is checked in full before format. */
 bool muse_avatar_files_mount(void) {
-#if !CONFIG_MUSE_WASM_APPS
-    if (owner_data_files_busy()) return false;   /* the last owner's files are being erased */
-#endif
     while (atomic_flag_test_and_set(&s_mount)) vTaskDelay(1);
+#if !CONFIG_MUSE_WASM_APPS
+    /* The last owner's files, until they're erased: no reader, no mount. Under the lock, so a forget that asks
+     * muse_avatar_files_mounted() next sees any mount that got in first. */
+    if (owner_data_files_busy()) {
+        atomic_flag_clear(&s_mount);
+        return false;
+    }
+#endif
     bool ok = esp_littlefs_mounted("files");
     if (!ok) {
         const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
@@ -49,6 +54,22 @@ bool muse_avatar_files_mount(void) {
     }
     atomic_flag_clear(&s_mount);
     return ok;
+}
+
+void muse_avatar_files_unmount(void) {
+#if CONFIG_MUSE_WASM_APPS
+    return;   /* Apps' store and reader keep "files" open: never pulled from under them */
+#endif
+    while (atomic_flag_test_and_set(&s_mount)) vTaskDelay(1);
+    if (esp_littlefs_mounted("files")) esp_vfs_littlefs_unregister("files");
+    atomic_flag_clear(&s_mount);
+}
+
+bool muse_avatar_files_mounted(void) {
+    while (atomic_flag_test_and_set(&s_mount)) vTaskDelay(1);
+    bool mounted = esp_littlefs_mounted("files");
+    atomic_flag_clear(&s_mount);
+    return mounted;
 }
 
 #if CONFIG_MUSE_AVATAR_ANIMATIONS || CONFIG_MUSE_PIXEL_AVATAR

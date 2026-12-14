@@ -1,0 +1,18 @@
+# The local spiral-dizzy line's settings for build-spiral (Waveshare
+# ESP32-S3-Touch-AMOLED-1.75C). build-spiral keeps its own sdkconfig, which
+# SDKCONFIG_DEFAULTS never overrides, so these are forced into it by
+# tools/muse/spiral_config.py apply before each build, and the resolved
+# result is checked by spiral_config.py check after it.
+
+# ---- Upstream 6a1630e merge: LVGL 9.5 -> 9.6 (#629) and TCP MSS (#612) ----
+# A build directory made on 9.5 keeps its 9.5 keys; 9.6 answers them with
+# deprecation #warnings that -Werror makes fatal.
+CONFIG_LV_MEM_SIZE_KILOBYTES=0
+CONFIG_LV_ASSERT_HANDLER_INCLUDE=""
+CONFIG_LV_DISABLE_ASSERT_HANDLER_INCLUDE_WARNING=y
+CONFIG_LV_USE_ASSERT=y
+CONFIG_LV_USE_ASSERT_NULL=y
+CONFIG_LV_USE_ASSERT_MALLOC=y
+CONFIG_LV_COLOR_MIX_ROUND_OFS=128
+CONFIG_LV_CHECK_ARG_LOG_MODE_NONE=y
+CONFIG_LWIP_TCP_MSS=1200
