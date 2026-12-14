@@ -112,6 +112,7 @@ static bool s_seen_usb;          /* on USB power at some point since boot (">nap
 static bool s_counted;           /* this boot is in s_boots */
 
 static SemaphoreHandle_t s_lock;
+static bool s_ok;   /* audit M-10: the snapshots below were all allocated */
 static snap_t *s_start, *s_end, *s_now;   /* s_end once stopped; s_now for reads while running */
 static bool s_started, s_running;
 static int s_pct_start, s_pct_now, s_mv_start, s_mv_now;
@@ -274,6 +275,7 @@ static void save_boots(uint16_t n)
 
 static void start(void)
 {
+    if (!s_ok) return;   /* audit M-10: no snapshots, no measurement */
     snap(s_start);
     s_started = s_running = true;
     s_pct_start = s_pct_now = s_power.battery_pct;
@@ -287,6 +289,10 @@ static void start(void)
 
 static void stop(void)
 {
+    if (!s_ok) {
+        s_running = false;
+        return;
+    }
     snap(s_end);
     accrue(s_end->at_us);
     s_running = false;
@@ -376,11 +382,16 @@ static void summarize(const snap_t *end, muse_battery_t *out)
 #endif
 }
 
+extern bool muse_hatch_connect_set_reserved(void) __attribute__((weak));
+extern unsigned muse_voice_call_heap_spills(void) __attribute__((weak));
+
 static void *alloc(size_t size)
 {
     void *p = heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     p = p ? p : calloc(1, size);
-    configASSERT(p);
+    /* Audit M-10: NULL, not a panic: a power report is not worth a reboot
+     * on a transient out-of-memory. Callers skip what they could not get. */
+    if (!p) ESP_LOGE(TAG, "no memory for %u B: the power report skips it", (unsigned)size);
     return p;
 }
 
@@ -418,11 +429,13 @@ void muse_battery_init(void)
     size_t n = SAVED_MAX;
     if (s_saved.magic == SAVED_MAGIC && s_saved.len < SAVED_MAX && s_saved.sum == checksum(s_saved.json, s_saved.len)) {
         s_prev = alloc(s_saved.len + 1);
-        memcpy(s_prev, s_saved.json, s_saved.len);
+        if (s_prev) memcpy(s_prev, s_saved.json, s_saved.len);
     } else if (s_nvs && nvs_get_blob(s_nvs, "run", NULL, &n) == ESP_OK && n < SAVED_MAX) {
         s_prev = alloc(n + 1);
-        nvs_get_blob(s_nvs, "run", s_prev, &n);
-        s_prev[n] = '\0';
+        if (s_prev) {
+            nvs_get_blob(s_nvs, "run", s_prev, &n);
+            s_prev[n] = '\0';
+        }
     }
     if (s_prev) {
         /* Also unasked: a board whose USB is a UART bridge (the Watcher) takes no commands. */
@@ -434,6 +447,12 @@ void muse_battery_init(void)
 #if CONFIG_PM_PROFILING
     s_dump = alloc(DUMP_MAX);
 #endif
+    s_ok = s_start && s_end && s_now
+#if CONFIG_PM_PROFILING
+           && s_dump
+#endif
+        ;
+    if (!s_ok) ESP_LOGE(TAG, "battery measurement disabled: its snapshots could not be allocated");
 #if CONFIG_PM_LIGHT_SLEEP_CALLBACKS
     esp_pm_sleep_cbs_register_config_t cbs = { .exit_cb = on_wake };
     esp_err_t err = esp_pm_light_sleep_register_cbs(&cbs);
@@ -733,6 +752,13 @@ static int json(char *buf, size_t cap, bool saved)
         }
     }
 #endif
+    /* Audit M-06/M-01: the memory budget's state - the connect set held
+     * from boot, and call-set parts that had to come from the heap. */
+    if (!saved) {
+        add(&o, 1, ",\"conn_reserve\":%s,\"call_heap_spills\":%u",
+            !muse_hatch_connect_set_reserved ? "null" : muse_hatch_connect_set_reserved() ? "true" : "false",
+            muse_voice_call_heap_spills ? muse_voice_call_heap_spills() : 0u);
+    }
     if (o.len) {   /* the "{" went in */
         close_with(&o, '}');
     }

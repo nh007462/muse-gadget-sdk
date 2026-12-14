@@ -51,6 +51,14 @@ uint32_t muse_review_turn(void)
     return turn;
 }
 
+/* Audit M-08: set by the voice task for the length of a realtime call. */
+static volatile bool s_call_active;
+
+void muse_review_set_call_active(bool active)
+{
+    s_call_active = active;
+}
+
 void muse_review_store(uint32_t turn, const char *text)
 {
     muse_review_store_complete(turn, text, false);
@@ -62,6 +70,16 @@ void muse_review_store_complete(uint32_t turn, const char *text, bool shortened)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if ((int32_t)(turn - s_first_turn) < 0) {   /* a turn handed out before the account changed: never stored */
         xSemaphoreGive(s_lock);
+        return;
+    }
+    if (!s_text && s_call_active) {
+        /* Audit M-08: the buffer was released at call start to make room
+         * for the AEC set; re-taking 32 KB mid-call would undo that. The
+         * reply is not kept for review; the next one after the call is. */
+        xSemaphoreGive(s_lock);
+#ifdef ESP_PLATFORM
+        ESP_LOGW("muse_review", "reply not stored: a call is active (buffer released for it)");
+#endif
         return;
     }
     if (!s_text) s_text = heap_caps_malloc(REVIEW_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

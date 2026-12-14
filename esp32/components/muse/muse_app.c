@@ -128,6 +128,9 @@ void muse_app_run(const muse_board_t *board)
     muse_passcode_init();   /* the passcode lock: on, it starts locked (a reboot locks) */
     muse_settings_set_listener(on_setting);
     muse_state_init();
+    /* Audit M-06: the session's connect set before anything else takes
+     * PSRAM (packs, UI, the 500 KB arena, the voice buffers). */
+    muse_hatch_reserve_connect_set();
 #if CONFIG_MUSE_AVATAR_SYNC
     muse_avatar_start();
 #elif CONFIG_MUSE_PIXEL_AVATAR

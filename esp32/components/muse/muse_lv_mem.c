@@ -73,7 +73,12 @@ static bool lv_internal_has_room(size_t grow)
         return true;
     }
     size_t left = heap_caps_get_free_size(LV_FLOOR_CAPS);
-    return left >= LV_INTERNAL_FLOOR && left - LV_INTERNAL_FLOOR >= grow;
+    /* Audit M-04: total free is not enough on a fragmented heap - a
+     * block can still split the last large one (the "55 KB free, 32 KB
+     * largest" wedge). The floor must survive as one block too. */
+    size_t largest = heap_caps_get_largest_free_block(LV_FLOOR_CAPS);
+    return left >= LV_INTERNAL_FLOOR && left - LV_INTERNAL_FLOOR >= grow &&
+           largest >= LV_INTERNAL_FLOOR && largest - LV_INTERNAL_FLOOR >= grow;
 }
 #endif
 

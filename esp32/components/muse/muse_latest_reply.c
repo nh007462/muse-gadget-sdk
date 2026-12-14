@@ -17,10 +17,9 @@
 #include "muse_latest_reply.h"
 #include "muse_theme_lvgl.h"
 
+#include <stdatomic.h>   /* the bench actions; the call-start release (audit M-08) */
+#include <stdbool.h>
 #include <string.h>
-#if LV_USE_SNAPSHOT
-#include <stdatomic.h>
-#endif
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -243,8 +242,26 @@ void muse_latest_reply_set_visible(bool visible)
     s_visible = visible;
 }
 
+static atomic_bool s_release_req;
+
+void muse_latest_reply_release(void)
+{
+    atomic_store(&s_release_req, true);
+}
+
 void muse_latest_reply_tick(void)
 {
+    /* Audit M-08: the call start asked for the display copy back. */
+    if (atomic_load(&s_release_req) && !s_visible && !s_transition) {
+        atomic_store(&s_release_req, false);
+        if (s_display) {
+            lv_label_set_text(s_label, "");   /* the label stops pointing at the copy */
+            heap_caps_free(s_display);
+            s_display = NULL;
+            s_revision = 0;   /* reloaded on the next visit */
+            ESP_LOGI("latest_reply", "display copy released for a call (%u B)", (unsigned)MUSE_REVIEW_CAP);
+        }
+    }
 #if LV_USE_SNAPSHOT
     int action = atomic_exchange(&s_bench_action, 0);
     if (action && s_tile) {

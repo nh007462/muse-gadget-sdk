@@ -2204,8 +2204,49 @@ static void audio_start_gate(bool for_call)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
+/* Audit M-01: arena borrowers outside this file. Weak: the e-ink UI
+ * builds have neither muse_ui.c's picture nor muse_extra.c's tiles. */
+extern void muse_ui_image_hide(void) __attribute__((weak));
+extern void muse_extra_call_hold(bool on) __attribute__((weak));
+extern bool muse_extra_call_held_ready(void) __attribute__((weak));
+
+/* Audit M-01: make the arena the call set's again, then secure the set.
+ * The picture is hidden at once; the slideshow and video player release
+ * their frames on the UI tick, so wait for that (bounded, 600 ms) or for
+ * the arena to hold the set's need, whichever comes first. A held voice
+ * note that kept an arena borrow is the user's data and stays; the spill
+ * it causes is logged at ERROR by the call code. */
+static bool call_preempt_and_secure(void)
+{
+    size_t need = muse_voice_call_set_bytes();
+    unsigned before = (unsigned)muse_bigpool_free_total();
+    if (muse_ui_image_hide) muse_ui_image_hide();
+    if (muse_extra_call_hold) muse_extra_call_hold(true);
+    int64_t t0 = esp_timer_get_time();
+    while (muse_bigpool_free_total() < need && esp_timer_get_time() - t0 < 600 * 1000LL) {
+        if (!muse_extra_call_held_ready || muse_extra_call_held_ready()) break;   /* nothing more to give back */
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    unsigned after = (unsigned)muse_bigpool_free_total();
+    if (after < need) {
+        ESP_LOGE(TAG, "arena short for the call set after preempting borrowers: free %u (was %u) < need %u",
+                 after, before, (unsigned)need);
+    } else if (after != before) {
+        ESP_LOGI(TAG, "arena preempted for the call: free %u -> %u (need %u) in %d ms", before, after,
+                 (unsigned)need, (int)((esp_timer_get_time() - t0) / 1000));
+    }
+    return muse_voice_call_secure_buffers();
+}
+
+extern void muse_latest_reply_release(void) __attribute__((weak));
+
 static void run_call(bool ptt, size_t waking_chunks)
 {
+    /* Audit M-08: for the call's length the stored reply is not re-taken
+     * (the gate below may release it), and the latest-reply tile gives
+     * its 32 KB display copy back. */
+    muse_review_set_call_active(true);
+    if (muse_latest_reply_release) muse_latest_reply_release();
     audio_start_gate(true);   /* round 51+53: settled teardown, then make room for the AEC set */
     static int16_t out[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
@@ -2225,6 +2266,7 @@ static void run_call(bool ptt, size_t waking_chunks)
     if (atomic_load(&s_shutdown) || c.input_epoch != muse_input_call_epoch()) {
         atomic_store(&s_call_view, MUSE_VOICE_VIEW_NONE);
         atomic_store(&s_ptt_call, false);
+        muse_review_set_call_active(false);
         if (!atomic_load(&s_shutdown)) go_idle("Input lost, press again");
         return;
     }
@@ -2233,11 +2275,21 @@ static void run_call(bool ptt, size_t waking_chunks)
     muse_state_set_progress(0);
     muse_state_set_caption("Connecting to Muse...");
     int64_t connect_since = esp_timer_get_time();   /* round 45: the 10 s budget starts at the press */
+    /* Audit M-01: the call set first, then the AEC. Preempt the arena's
+     * longer-lived borrowers (a picture on screen, the slideshow, the
+     * video player) - not only for a BLE Live call - and secure the call
+     * set from the arena BEFORE the AEC drains ~146 KB of the heap it
+     * would otherwise spill to. */
+    bool bufs_ok = call_preempt_and_secure();
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
     /* Hands-free only (#382): the mic stays open while Muse talks; NULL (no
      * AEC, or it couldn't start): half-duplex, as without it. */
     muse_aec_t *aec = NULL;
-    if (!ptt) {
+    if (!ptt && !bufs_ok) {
+        /* The start below fails fast (round 47); no AEC for a call that
+         * cannot go live. */
+        ESP_LOGE(TAG, "call set unavailable: AEC not started");
+    } else if (!ptt) {
         /* Round 48: log the PSRAM heap around AEC start -- its take
          * precedes call_bufs_alloc, and round 47 leaves s_pcm to
          * this heap, so the split stays diagnosable. */
@@ -2500,6 +2552,8 @@ static void run_call(bool ptt, size_t waking_chunks)
 #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
     muse_aec_stop(aec);
 #endif
+    if (muse_extra_call_hold) muse_extra_call_hold(false);   /* audit M-01: the slideshow/video may borrow again */
+    muse_review_set_call_active(false);   /* audit M-08 */
     muse_state_set_level(0);
     s_monitor_db = -100.0f;
     if (!atomic_load(&s_shutdown)) go_idle(ended && text[0] ? text : "Call ended");

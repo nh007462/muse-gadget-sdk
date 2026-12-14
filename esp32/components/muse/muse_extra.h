@@ -52,6 +52,11 @@ bool muse_extra_local_time(int *hour, int *minute);
  * known). Default window 23:00-06:00 local; Saki's pack keeps her own
  * hours, 20:00-04:00 (R37). */
 float muse_extra_sleepy(void);
+/* Audit M-01: a realtime voice call holds the arena; the slideshow and video
+ * frames give way (on), and come back when it is over (off). Voice task. */
+void muse_extra_call_hold(bool on);
+/* True once no slideshow/video frame holds the arena any more. */
+bool muse_extra_call_held_ready(void);
 
 #ifdef __cplusplus
 }

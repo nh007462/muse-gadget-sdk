@@ -66,3 +66,6 @@ CONFIG_MUSE_GADGET_SEALED_CLEAR=y
 # A test build: the release-only owner and press gates are off
 # (main/Kconfig.projbuild).
 CONFIG_MUSE_GADGET_TEST_BUILD=y
+
+# The serial console's MP3 decode self-test and its 22 KB clip (audit O-07).
+CONFIG_MUSE_MP3_SELFTEST=y

@@ -63,6 +63,11 @@ typedef struct {
 
 /* Starts the connection task; it connects once Wi-Fi is up. */
 void muse_hatch_start(void);
+/* Audit M-06: reserves the session's connect set (~400 KB, once); called
+ * first at boot, before the UI's arena, while the heap is whole. */
+void muse_hatch_reserve_connect_set(void);
+/* Whether that reserve got the whole set (false: the lazy per-connect path). */
+bool muse_hatch_connect_set_reserved(void);
 
 /* The session task connects once Wi-Fi is up, and again whenever a turn needs it. */
 void muse_hatch_status(muse_hatch_status_t *out);

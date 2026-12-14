@@ -18,6 +18,7 @@
 #include "muse_bootguard.h"
 #include "app.h"
 #include "stack_monitor.h"
+#include "muse_stack.h"   // audit M-04: slot workers for the short-lived 8 KB tasks
 
 #include <string.h>
 #include <stdlib.h>
@@ -2496,8 +2497,7 @@ static void vm_auth_refresh_task(void *arg) {
             ESP_LOGI(TAG, "skipping VM credential refresh; another operation is active");
             finish_vm_auth_refresh_task();
             stack_monitor_record(NULL);
-            vTaskDelete(NULL);
-            return;
+            MUSE_TASK_END();
         }
     }
 
@@ -2515,7 +2515,7 @@ static void vm_auth_refresh_task(void *arg) {
     }
     finish_vm_auth_refresh_task();
     stack_monitor_record(NULL);
-    vTaskDelete(NULL);
+    MUSE_TASK_END();
 }
 
 static void schedule_vm_auth_refresh(void) {
@@ -2535,7 +2535,13 @@ static void schedule_vm_auth_refresh(void) {
     s_last_vm_auth_refresh_attempt_us = now;
     auth_lock_give();
 
-    if (xTaskCreate(vm_auth_refresh_task, "vm_auth_rfsh", 8192, NULL, 4, NULL) != pdPASS) {
+    /* Audit M-04: one parked worker (PSRAM stack under
+     * CONFIG_MUSE_STACKS_IN_PSRAM) instead of a fresh 8 KB internal stack per
+     * refresh; s_vm_auth_refresh_pending keeps it to one run at a time, and
+     * the task maps no flash (muse_stack.h). */
+    static muse_task_slot_t s_vm_auth_slot;
+    if (muse_task_slot_run(&s_vm_auth_slot, vm_auth_refresh_task, "vm_auth_rfsh", 8192, NULL, 4, NULL,
+                           tskNO_AFFINITY) != pdPASS) {
         auth_lock_take();
         s_vm_auth_refresh_pending = false;
         auth_lock_give();
@@ -4060,7 +4066,7 @@ static void stage_switch_task(void *arg) {
              stage_mode_name(muse_state_mode(NULL)), page);
     free(a);
     atomic_store(&s_stage_running, false);
-    vTaskDelete(NULL);
+    MUSE_TASK_END();
 }
 
 static int stage_ms_param(cJSON *params, const char *key) {
@@ -4119,7 +4125,12 @@ static cJSON *artpack_stage_switch_command(cJSON *params) {
     stage_copy_text(a->greeting, sizeof(a->greeting), params, "greeting");
     a->callout_ms = stage_ms_param(params, "callout_ms");
     a->greeting_ms = stage_ms_param(params, "greeting_ms");
-    if (xTaskCreate(stage_switch_task, "stage_switch", 8192, a, 5, NULL) != pdPASS) {
+    /* Audit M-04: a parked slot worker, not a fresh 8 KB internal stack per
+     * switch; s_stage_running keeps it to one run at a time. The pack load
+     * reads flash (esp_partition_read), it never maps it (muse_stack.h). */
+    static muse_task_slot_t s_stage_slot;
+    if (muse_task_slot_run(&s_stage_slot, stage_switch_task, "stage_switch", 8192, a, 5, NULL, tskNO_AFFINITY) !=
+        pdPASS) {
         free(a);
         atomic_store(&s_stage_running, false);
         return command_error("out_of_memory", "failed to start staging");

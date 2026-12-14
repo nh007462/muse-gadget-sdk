@@ -789,6 +789,16 @@ menu "Muse"
             them. Needs PSRAM. Without it, voice notes go over Home Link's own
             session to its paired VM and replies are shown as text.
 
+    config MUSE_MP3_SELFTEST
+        bool "Bench: the serial console's MP3 decode self-test ('m')"
+        default n
+        help
+            Embeds a 22 KB MP3 clip (components/muse/test_reply.mp3) that
+            the console's 'm' key decodes and plays. A bench check only:
+            with code and read-only data in PSRAM every rodata byte is also
+            a PSRAM byte (audit O-07), so release images leave it out.
+            devices/sdkconfig.muse-bench turns it on.
+
     config MUSE_REPLY_NOTIFY
         bool "Flash the screen and ping when a reply arrives"
         depends on MUSE_HATCH && !MUSE_UI_FREEINK

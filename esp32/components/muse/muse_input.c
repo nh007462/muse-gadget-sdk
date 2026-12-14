@@ -3390,7 +3390,11 @@ esp_err_t muse_input_start(QueueHandle_t queue)
      * worst on the Watcher (>tasks over Settings' pages, the faces,
      * sub.now, call, tap=call.panel and call=0; 456 B left of the 3.5 KB it
      * had), the rest a margin for words that print or log. */
-    xTaskCreate(serial_task, "muse_serial", 5120, NULL, 5, NULL);
+    if (xTaskCreate(serial_task, "muse_serial", 5120, NULL, 5, NULL) != pdPASS) {   /* audit M-09: checked */
+        ESP_LOGE(TAG, "serial console task not started (internal free %u, largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    }
     return ESP_OK;
 }
 

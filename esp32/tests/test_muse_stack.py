@@ -34,7 +34,14 @@ FOREVER_TASKS = {
     "main/muse_glue.c": ["keeper_task"],
     "main/tunnel_netif.c": ["tx_task"],
     "components/muse_gadget_ble/mg_ble.c": ["player"],
+    "components/muse/muse_extra.c": ["worker"],   # audit M-04/M-09: notes/MP3/slideshow/video worker
 }
+# Audit M-04: short-lived 8 KB tasks in main/app.c on slot workers (one run
+# at a time each). ws_control_task stays a plain internal task: its unpair
+# path restarts the chip.
+APP_SLOT_TASKS = ["vm_auth_refresh_task", "stage_switch_task"]
+APP_SLOT_CALLEES = ["main/config_store.c", "main/owner_data.c", "main/vm_api.c", "main/identity.c",
+                    "avatar/muse_pixel.c"]   # muse_pixel_artpack_select_name (the stage switch's pack load)
 # Tasks that map flash (or may: the console), so their stacks stay internal:
 # mapping freezes the cache, and a PSRAM stack asserts
 # (s_task_stack_is_sane_when_cache_frozen; the musegadgets worker's SMP
@@ -92,6 +99,34 @@ class WiringTest(unittest.TestCase):
         # The list catches what SMP does (so the check above can fail).
         smp = code_only((ROOT / "components" / "muse_gadget_ble" / "mg_smp_esp.c").read_text())
         self.assertTrue(any(call in smp for call in FLASH_MAPPING))
+
+    def test_app_slot_tasks_never_reach_flash_mapping(self) -> None:
+        # Audit M-04: two short-lived 8 KB tasks in main/app.c run on slot
+        # workers. app.c itself maps flash elsewhere (ota_verify_task), so the
+        # file-level check above cannot cover it: walk what each task reaches
+        # inside app.c, and check the modules it calls out to whole.
+        code = code_only((ROOT / "main" / "app.c").read_text())
+        funcs = [(m.start(), m.group(1))
+                 for m in re.finditer(r"^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*\)\s*\{", code, re.M)]
+        spans = {name: code[start:(funcs[i + 1][0] if i + 1 < len(funcs) else len(code))]
+                 for i, (start, name) in enumerate(funcs)}
+        for task in APP_SLOT_TASKS:
+            self.assertRegex(code, r"muse_task_slot_run\(&\w+, " + task + r"\b", task)
+            self.assertNotIn("vTaskDelete", body(code, task), f"{task} must end with MUSE_TASK_END()")
+            seen, todo = set(), [task]
+            while todo:
+                fn = todo.pop()
+                if fn in seen or fn not in spans:
+                    continue
+                seen.add(fn)
+                todo.extend(c for c in re.findall(r"\b(\w+)\s*\(", spans[fn]) if c in spans)
+            for fn in seen:
+                for call in FLASH_MAPPING:
+                    self.assertNotIn(call, spans[fn], f"{task} reaches {fn}, which calls {call}")
+        for path in APP_SLOT_CALLEES:
+            callee = code_only((ROOT / path).read_text())
+            for call in FLASH_MAPPING:
+                self.assertNotIn(call, callee, f"{path} calls {call}: an app.c slot task reaches it")
 
     def test_session_commands_never_map_flash(self) -> None:
         # on_ws_command() runs on the session tasks above (Wi-Fi's and the BLE

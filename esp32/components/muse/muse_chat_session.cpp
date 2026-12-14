@@ -3508,10 +3508,19 @@ static void hatch_task(void *arg)
          * Resting unconnected, Wi-Fi may nap (muse_wifi_nap): wait for a
          * turn or for waking (CMD_WAKE) instead of watching it. A call
          * wakes it too. */
+        /* Audit O-02 (conservative half): connected, awake and idle, the
+         * poll was every 20 ms - 50 wakeups a second on the Wi-Fi core that
+         * keep light sleep from ever starting. Everything that needs the
+         * task sooner posts to s_cmds (a press, a typed turn, a call's
+         * CMD_WAKE), so the wait ends at once for it; what the longer wait
+         * bounds is only unsolicited inbound data (a detached reply, a
+         * subscription event): up to 200 ms later, 8 frames per pass. The
+         * socket-driven wake (select on the TLS fd with the queue) is not
+         * done: it would restructure this task's loop. */
         int wait_ms = call_busy() ? 2
                       : !s_connected ? (s_resting ? -1 : 200)
                       : s_turn.phase != P_IDLE ? 2
-                      : s_resting ? 500 : 20;
+                      : s_resting ? 500 : 200;
         TickType_t wait = wait_ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(wait_ms);
         if (xQueueReceive(s_cmds, &cmd, wait) == pdTRUE) {
             handle(cmd);
@@ -3623,8 +3632,14 @@ static void drain_out(void)
  * nothing: on a partial failure the blocks go back and the pointers
  * stay null, so connect_once falls back to allocating lazily,
  * exactly as before this round. */
+/* Audit M-06: reserved first thing at boot (muse_app.c, before the
+ * avatar packs, the UI and its 500 KB arena), once. */
+static bool s_conn_reserve_tried, s_conn_reserved;
+
 static void conn_reserve(void)
 {
+    if (s_conn_reserve_tried) return;
+    s_conn_reserve_tried = true;
     conn_t &c = s_conn;
     c.crypto = static_cast<PsaCryptoBackend *>(psram_alloc(sizeof(PsaCryptoBackend)));
     c.session = static_cast<ClientSession *>(psram_alloc(sizeof(ClientSession)));
@@ -3640,9 +3655,14 @@ static void conn_reserve(void)
                  (unsigned)ClientSession::kMaxOutboundWebSocketPayloadSize, (unsigned)SCRATCH,
                  (unsigned)(sizeof(PsaCryptoBackend) + sizeof(ClientSession) +
                             ClientSession::kMaxOutboundWebSocketPayloadSize + 5 * SCRATCH));
+        s_conn_reserved = true;
         return;
     }
-    ESP_LOGW(TAG, "connect set reserve incomplete — lazy fallback");
+    /* Audit M-06: ERROR, not WARN - the lazy path is the one that wedged
+     * the session (calldiag2); "conn_reserve":false in @power says so too. */
+    ESP_LOGE(TAG, "connect set reserve incomplete — lazy fallback (psram free %u, largest %u)",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     heap_caps_free(c.crypto); c.crypto = nullptr;
     heap_caps_free(c.session); c.session = nullptr;
     heap_caps_free(c.ws); c.ws = nullptr;
@@ -3651,6 +3671,16 @@ static void conn_reserve(void)
     heap_caps_free(c.sr); c.sr = nullptr;
     heap_caps_free(c.svc); c.svc = nullptr;
     heap_caps_free(c.env); c.env = nullptr;
+}
+
+extern "C" void muse_hatch_reserve_connect_set(void)
+{
+    conn_reserve();
+}
+
+extern "C" bool muse_hatch_connect_set_reserved(void)
+{
+    return s_conn_reserved;
 }
 
 extern "C" void muse_hatch_start(void)
@@ -3701,7 +3731,7 @@ extern "C" void muse_hatch_start(void)
 #if CONFIG_MUSE_REALTIME_VOICE
     muse_voice_call_init();   /* calls stay unavailable if it fails; notes still work */
 #endif
-    conn_reserve();   /* round 50: reserve the connect set while the heap is whole */
+    conn_reserve();   /* round 50 (a no-op once muse_app.c reserved it at boot, audit M-06) */
     /* Stack in PSRAM: TLS, Noise and the MP3 decoder (~16 KB of scratch) all run here. */
     if (!s_cmds || !s_events || !s_in || !s_out || !s_turn.chunk || !s_turn.mp3 || (VOICE_NOTE && !s_turn.note) || !s_pcm || !s_pcm16 ||
         !lines ||
@@ -3991,6 +4021,12 @@ extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
 /* Bench test: decodes the embedded test_reply.mp3 exactly as a reply is decoded. */
 static size_t mp3_selftest(int16_t **pcm_out)
 {
+#if !CONFIG_MUSE_MP3_SELFTEST
+    /* Audit O-07: the clip is a bench build's (devices/sdkconfig.muse-bench). */
+    ESP_LOGW(TAG, "mp3 selftest: not in this build (CONFIG_MUSE_MP3_SELFTEST)");
+    *pcm_out = nullptr;
+    return 0;
+#else
     extern const uint8_t mp3_start[] asm("_binary_test_reply_mp3_start");
     extern const uint8_t mp3_end[] asm("_binary_test_reply_mp3_end");
     size_t len = mp3_end - mp3_start;
@@ -4040,6 +4076,7 @@ static size_t mp3_selftest(int16_t **pcm_out)
     free(pcm);
     *pcm_out = out;
     return n;
+#endif
 }
 
 struct selftest_t {

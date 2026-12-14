@@ -250,18 +250,37 @@ static int64_t now_us(void)
     return esp_timer_get_time();
 }
 
+/* Audit M-05: PSRAM only. The old MALLOC_CAP_DEFAULT second choice let a
+ * 16-128 KB call buffer land in internal RAM exactly when PSRAM was short,
+ * starving Wi-Fi and TLS mid-call. Only a block under 1 KB may still fall
+ * back to the default heap. */
+#define BIG_INTERNAL_MAX 1024
 static void *big_alloc(size_t n)
 {
-    return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p && n < BIG_INTERNAL_MAX) p = heap_caps_malloc(n, MALLOC_CAP_DEFAULT);
+    return p;
 }
+
+/* Audit M-01: parts of the call set the arena could not serve this call. */
+static unsigned s_heap_spills;
 
 /* PORT3: a call's large working buffers are borrowed from the shared
  * arena for the length of the call (heap fallback when the arena cannot
- * serve) and released by call_bufs_free() the moment the call is over. */
+ * serve) and released by call_bufs_free() the moment the call is over.
+ * Audit M-01: the r50 budget assumes the whole set comes from the arena
+ * (the heap's only call-time demand being the AEC's), so a spill is an
+ * ERROR, never silent. */
 static void *call_alloc(size_t n)
 {
     void *p = muse_bigpool_alloc(n);
-    return p ? p : big_alloc(n);
+    if (p) return p;
+    p = big_alloc(n);
+    s_heap_spills++;
+    ESP_LOGE("muse_call", "call buffer %u B from the HEAP, not the arena (%s; arena free %u largest %u, psram free %u)",
+             (unsigned)n, p ? "ok" : "FAILED", (unsigned)muse_bigpool_free_total(), (unsigned)muse_bigpool_largest(),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    return p;
 }
 
 /* PORT2: the call's large PSRAM buffers are allocated lazily, when a call
@@ -1393,8 +1412,38 @@ static void call_bufs_free(void)
     s_bufs = false;
 }
 
+/* Audit M-01: the voice task now secures the call set before the AEC
+ * start (muse_voice_call_secure_buffers), tens of ms before
+ * muse_voice_call_start sets v_call. The session task's poll must not
+ * release it in that window, and the two tasks must never run alloc and
+ * free at once: one mutex around both, and a hold flag the poll honours. */
+static SemaphoreHandle_t s_bufs_lock;
+static StaticSemaphore_t s_bufs_lock_mem;
+static std::atomic<bool> s_bufs_hold{false};
+
+static void bufs_lock(void)
+{
+    if (s_bufs_lock) xSemaphoreTake(s_bufs_lock, portMAX_DELAY);
+}
+
+static void bufs_unlock(void)
+{
+    if (s_bufs_lock) xSemaphoreGive(s_bufs_lock);
+}
+
+static bool call_bufs_alloc_locked(void);
+
 static bool call_bufs_alloc(void)
 {
+    bufs_lock();
+    bool ok = call_bufs_alloc_locked();
+    bufs_unlock();
+    return ok;
+}
+
+static bool call_bufs_alloc_locked(void)
+{
+    unsigned spills_before = s_heap_spills;
     if (!s_in) {
         if (!s_in_storage) s_in_storage = static_cast<uint8_t *>(call_alloc(CALL_IN_BYTES + 1));
         if (s_in_storage) s_in = xStreamBufferCreateStatic(CALL_IN_BYTES + 1, 1, s_in_storage, &s_in_ctl);
@@ -1423,6 +1472,9 @@ static bool call_bufs_alloc(void)
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         call_bufs_free();
+    } else if (s_heap_spills != spills_before) {
+        ESP_LOGE(TAG, "call set: %u part(s) came from the heap, not the arena (arena %u B, free %u) - the call budget assumes none",
+                 s_heap_spills - spills_before, (unsigned)muse_bigpool_size(), (unsigned)muse_bigpool_free_total());
     }
     return s_bufs;
 }
@@ -1430,6 +1482,43 @@ static bool call_bufs_alloc(void)
 extern "C" bool muse_voice_call_buffers_failed(void)
 {
     return s_bufs_failed;
+}
+
+extern "C" unsigned muse_voice_call_heap_spills(void)
+{
+    return s_heap_spills;
+}
+
+/* Audit M-01/M-07: the call set's arena need, block headers included. */
+extern "C" size_t muse_voice_call_set_bytes(void)
+{
+    const size_t parts[] = {
+        CALL_IN_BYTES + 1, CALL_OUT_BYTES + 1, DEFER_SAMPLES * sizeof(int16_t), DEFER_SAMPLES * sizeof(int16_t),
+        MUSE_VC_LINE_MAX, MUSE_VC_LINE_MAX, CUE_COUNT * sizeof(uint32_t), MUSE_VC_LINE_MAX,
+        OUT_SAMPLES * sizeof(int16_t),
+    };
+    size_t total = 0;
+    for (size_t n : parts) total += ((n + 15) & ~(size_t)15) + 16;
+    return total;
+}
+
+/* Audit M-01: secure the whole call set (arena first) BEFORE the AEC
+ * drains the heap, and keep it held until muse_voice_call_start*()
+ * owns it. Voice task only. False: the set could not be had; the start
+ * that follows fails fast (round 47) and the AEC is not started. */
+extern "C" bool muse_voice_call_secure_buffers(void)
+{
+    if (!s_inited) {
+        return false;
+    }
+    bufs_lock();
+    s_bufs_hold.store(true);
+    bool ok = call_bufs_alloc_locked();
+    if (!ok) s_bufs_hold.store(false);
+    bufs_unlock();
+    ESP_LOGI(TAG, "call set secured before AEC: %s (arena free %u, psram free %u)", ok ? "ok" : "FAILED",
+             (unsigned)muse_bigpool_free_total(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    return ok;
 }
 
 bool muse_voice_call_init(void)
@@ -1458,8 +1547,19 @@ bool muse_voice_call_init(void)
         return false;   /* muse_voice_call_ready() stays false */
     }
     muse_vc_reply_gate_init(s_gate);   /* a press reads it before the first call begins */
+    if (!s_bufs_lock) s_bufs_lock = xSemaphoreCreateMutexStatic(&s_bufs_lock_mem);
     /* PORT2: the large buffers are NOT allocated here; they belong to a
      * call, not to the session (call_bufs_alloc). */
+    /* Audit M-07: the r50 budget puts the whole call set in the arena; an
+     * arena that landed on a smaller ladder rung spills every call. */
+    size_t arena = muse_bigpool_size(), need = muse_voice_call_set_bytes();
+    if (arena < need) {
+        ESP_LOGE(TAG, "arena %u B is smaller than the call set %u B: every call spills %u B to the heap", (unsigned)arena,
+                 (unsigned)need, (unsigned)(need - arena));
+    } else {
+        ESP_LOGI(TAG, "call set %u B fits the %u B arena (margin %u B)", (unsigned)need, (unsigned)arena,
+                 (unsigned)(arena - need));
+    }
     s_inited = true;
     return true;
 }
@@ -1564,8 +1664,12 @@ bool muse_voice_call_poll(void)
     publish();
     if (s_bufs && s_call.state == MUSE_VC_IDLE && !s_pending_gen && !s_stop_ended && !s_cleanup_id &&
         !s_media_id && !s_end_id && !v_call && s_gen.load() == s_taken_gen && !s_defer.len && !s_wait.len &&
-        (!s_out || !xStreamBufferBytesAvailable(s_out))) {
-        call_bufs_free();   /* PORT2: over on both sides: the ~750 KB goes back to the pool */
+        (!s_out || !xStreamBufferBytesAvailable(s_out)) && !s_bufs_hold.load()) {
+        bufs_lock();
+        if (!s_bufs_hold.load() && !v_call) {   /* audit M-01: not a set the voice task just secured */
+            call_bufs_free();   /* PORT2: over on both sides: the ~750 KB goes back to the pool */
+        }
+        bufs_unlock();
     }
     return ok;
 }
@@ -1739,9 +1843,11 @@ extern "C" void muse_voice_call_start(void)
         return;
     }
     if (!call_bufs_alloc()) {
+        s_bufs_hold.store(false);
         return;   /* logged in call_bufs_alloc; the call does not start */
     }
     v_call = true;
+    s_bufs_hold.store(false);   /* audit M-01: the call owns the secured set now */
     v_buffering = true;
     v_first_sample = 0;
     v_ptt = v_talking = v_overflow = false;
@@ -1759,9 +1865,11 @@ extern "C" void muse_voice_call_start_ptt(void)
         return;
     }
     if (!call_bufs_alloc()) {
+        s_bufs_hold.store(false);
         return;   /* logged in call_bufs_alloc; the call does not start */
     }
     v_call = v_ptt = v_talking = true;
+    s_bufs_hold.store(false);   /* audit M-01: the call owns the secured set now */
     v_overflow = false;
     v_press = s_press_req.fetch_add(1) + 1;
     drain_out();

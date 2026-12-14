@@ -21,11 +21,37 @@
 #include <string.h>
 
 #include "esp_aec.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
 
 #include "muse_audio.h"
+
+/* Audit M-02: every failed heap allocation, from any task, counted by
+ * the heap's failed-allocation hook. An allocation inside esp-sr's AEC
+ * create that returns NULL is exactly the partial set the round-51
+ * panic came from; a count that moves across the create (and the
+ * frames after it) means the start is refused, whatever free-size
+ * arithmetic says. A failure in another task in the same window only
+ * refuses the start too: the safe direction (half-duplex). */
+static volatile uint32_t s_failed_allocs;
+static bool s_hook_registered;
+
+static void IRAM_ATTR aec_alloc_failed(size_t size, uint32_t caps, const char *function_name)
+{
+    (void)size;
+    (void)caps;
+    (void)function_name;
+    s_failed_allocs++;
+}
+
+static void muse_aec_install_alloc_hook(void)
+{
+    if (s_hook_registered) return;
+    s_hook_registered = heap_caps_register_failed_alloc_callback(aec_alloc_failed) == ESP_OK;
+    if (!s_hook_registered) ESP_LOGE("muse_aec", "failed-allocation hook not registered: AEC take check is size-only");
+}
 
 #define AEC_FRAME 512
 /* Round 51: a clean start's take measures 145,884-145,896 B; the
@@ -80,6 +106,8 @@ muse_aec_t *muse_aec_start(void)
                  (unsigned)free_before, (unsigned)MUSE_AEC_MIN_FREE_PS);
         return NULL;
     }
+    muse_aec_install_alloc_hook();
+    uint32_t failed_before = s_failed_allocs;
     muse_aec_t *a = heap_caps_calloc(1, sizeof(*a), AEC_CAPS);
     if (!a) return NULL;
     aec_config_t cfg = {
@@ -101,10 +129,21 @@ muse_aec_t *muse_aec_start(void)
      * silently under pressure and the first process run then writes
      * through the missing buffer; a short take is a failed start,
      * never "ready". */
+    /* Audit M-02, first check: no allocation failed anywhere while the
+     * set was being taken (independent of other tasks' traffic). */
+    uint32_t failed = s_failed_allocs - failed_before;
+    if (failed || !s_hook_registered) {
+        ESP_LOGW(TAG, "aec start refused: %u allocation(s) failed during the take%s",
+                 (unsigned)failed, s_hook_registered ? "" : " (hook missing)");
+        goto fail;
+    }
+    /* Second check, the round-51 size heuristic, wrap-safe: a concurrent
+     * free larger than the take makes free_after > free_before, which the
+     * old unsigned subtraction turned into a ~4 GB "take". */
     size_t free_after = heap_caps_get_free_size(AEC_CAPS);
-    if (free_before - free_after < AEC_MIN_TAKE) {
-        ESP_LOGW(TAG, "aec take %u < %u: partial allocation, refusing",
-                 (unsigned)(free_before - free_after), (unsigned)AEC_MIN_TAKE);
+    if (free_after > free_before || free_before - free_after < AEC_MIN_TAKE) {
+        ESP_LOGW(TAG, "aec take %d < %u: partial allocation (or concurrent heap traffic), refusing",
+                 (int)((long)free_before - (long)free_after), (unsigned)AEC_MIN_TAKE);
         goto fail;
     }
     ESP_LOGI(TAG, "software AEC ready: reference delay %u ms", (unsigned)(REF_CHUNKS * 20));

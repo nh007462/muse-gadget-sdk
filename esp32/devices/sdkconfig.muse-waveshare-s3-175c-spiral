@@ -16,3 +16,49 @@ CONFIG_LV_USE_ASSERT_MALLOC=y
 CONFIG_LV_COLOR_MIX_ROUND_OFS=128
 CONFIG_LV_CHECK_ARG_LOG_MODE_NONE=y
 CONFIG_LWIP_TCP_MSS=1200
+
+# ---- Audit M-03: the -gadget overlay's robustness settings, which the
+# shipped build-spiral image never had. NOT taken from that overlay:
+# CONFIG_MUSE_GADGET_BLE_AUDIO (unused on this line, changes behaviour).
+# Long-lived app task stacks in PSRAM (muse_stack.h: ~30 KB of internal RAM
+# back); safe here because code and rodata run from PSRAM.
+CONFIG_MUSE_STACKS_IN_PSRAM=y
+# The boot guard: a crash loop ends in SAFE mode instead of looping. Two
+# crash resets within 10 minutes also turn Muse off (SAFE) until a 5 s hold
+# of the talk key, the console's >safe=0, or a new image.
+CONFIG_MUSE_BOOTGUARD=y
+# Watchdogs, as the -gadget overlay has them.
+CONFIG_ESP_INT_WDT=y
+CONFIG_ESP_INT_WDT_TIMEOUT_MS=1500
+CONFIG_ESP_INT_WDT_CHECK_CPU1=y
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=15
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+
+# ---- Audit M-04: an internal-RAM floor for DMA and Wi-Fi that ordinary
+# mallocs cannot take. The line already has one, larger than the audit's
+# 16-32 KB: CONFIG_HOMEHUB_DMA_RESERVE_KB=64 (main.c). The merged
+# upstream validate_config.cmake forbids running both reserves, so the
+# ESP-IDF one stays OFF here (coordinator fix-forward, 2026-12-14).
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=0
+
+# ---- Audit O-03: the client's uplink records are small; 16 KB -> 4 KB OUT
+# per TLS session (IN stays 16 KB: the server's records). Dynamic buffers
+# are NOT enabled (the handshake peak was not measured on the device).
+CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN=y
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
+
+# ---- Audit O-04: this line runs LVGL with LV_OS_NONE, where a second SW
+# draw unit cannot exist; say so instead of asking for 2. (The 175c overlay's
+# =2 is real for board.sh builds, which use sdkconfig.muse's LV_OS_FREERTOS,
+# so it is left there.)
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
+
+# ---- Audit O-06: PM profiling only in the -power-test overlay.
+# CONFIG_PM_PROFILING is not set
+
+# ---- Audit O-07: the MP3 self-test clip is a bench build's.
+# CONFIG_MUSE_MP3_SELFTEST is not set

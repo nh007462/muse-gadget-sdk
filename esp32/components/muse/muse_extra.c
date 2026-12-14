@@ -7,6 +7,7 @@
  * JPEG/H.264 decoding and the reply-history capture; it hands results over
  * through flags and double buffers.
  */
+#include "muse_stack.h"   /* audit M-04/M-09: the worker's stack */
 #include "muse_extra.h"
 
 #include "muse_bigpool.h"   /* PORT3: shared arena for slide/video buffers */
@@ -246,7 +247,6 @@ static char s_slide_req_name[64];
 static volatile bool s_slide_ready;   /* worker: back buffer holds a frame */
 static volatile bool s_slide_failed;  /* worker: last decode attempt failed */
 static volatile bool s_gif_dirty;     /* PORT4: worker composited a new GIF frame into the displayed canvas */
-static volatile bool s_slide_visible; /* PORT4: the slideshow tile is the active tile */
 static volatile bool s_slides_dirty = true;
 static uint32_t s_slide_last_ms;
 
@@ -503,6 +503,28 @@ static lv_image_dsc_t s_vid_dsc;
 static lv_obj_t *s_vid_img, *s_vid_label;
 static volatile bool s_vid_ready;
 static volatile bool s_video_playing;
+/* Audit M-01: a realtime voice call is starting or running. Its buffer
+ * set is budgeted to the whole 500 KB arena, so the slideshow frames and
+ * the video player's frames (both arena borrows) give way for it. */
+static volatile bool s_call_hold;
+static volatile bool s_slide_visible;   /* PORT4: the slideshow tile is the active tile */
+
+/* Voice task: on at call start, off when the call is over. */
+void muse_extra_call_hold(bool on)
+{
+    s_call_hold = on;
+    if (on) {
+        s_video_playing = false;   /* the player task ends and sets s_vid_done; the tick releases its frames */
+        s_slide_visible = false;   /* the GIF player stops; the tick releases the slide frames */
+    }
+}
+
+bool muse_extra_call_held_ready(void)
+{
+    /* Nothing of ours still holds the arena: no slide frames, no video
+     * frames, no decode in flight. */
+    return !s_slide_buf[0] && !s_slide_buf[1] && !s_vid_buf[0] && !s_vid_buf[1] && !s_video_playing;
+}
 
 static void video_tick(void)
 {
@@ -2275,7 +2297,14 @@ void muse_extra_build(lv_obj_t *tileview, int first_col)
     lv_obj_add_flag(s_tile_video, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_tile_video, on_video_tap, LV_EVENT_CLICKED, NULL);
 
-    xTaskCreate(worker, "extra", 12288, NULL, 5, NULL);
+    /* Audit M-09: checked. Audit M-04: muse_task_create puts the 12 KB stack
+     * in PSRAM under CONFIG_MUSE_STACKS_IN_PSRAM (this file maps no flash:
+     * tests/test_muse_stack.py FOREVER_TASKS), internal otherwise. */
+    if (muse_task_create(worker, "extra", 12288, NULL, 5, NULL, tskNO_AFFINITY) != pdPASS) {
+        ESP_LOGE(TAG, "extra worker not started: notes, MP3, slideshow and video tiles stay idle (internal free %u, largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    }
     ESP_LOGI(TAG, "feature tiles built: notes col %d, mp3 col %d, clock/pomodoro/slideshow/video cols %d..%d",
              s_col_notes, s_col_mp3, first_col, first_col + 3);
 }
@@ -2287,7 +2316,17 @@ void muse_extra_tick(void)
     /* PORT3: slideshow frames live only while the tile is on screen.
      * Leaving the tile hands both back (once no decode is in flight), so
      * the 434 KB never sits resident; re-entering re-decodes. */
-    if (s_active != s_tile_slide && !s_slide_req && !s_slide_busy &&
+    static bool s_was_held;
+    if (s_call_hold && !s_was_held && s_vid_label) {
+        lv_label_set_text(s_vid_label, "Tap to play");
+        lv_obj_remove_flag(s_vid_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!s_call_hold && s_was_held) {
+        s_was_held = false;
+        muse_extra_tile_changed(s_active);   /* audit M-01: the call is over: the tile comes back as entered */
+    }
+    s_was_held = s_call_hold;
+    if ((s_active != s_tile_slide || s_call_hold) && !s_slide_req && !s_slide_busy &&
         (s_slide_buf[0] || s_slide_buf[1])) {
         if (s_slide_img) {
             lv_image_set_src(s_slide_img, NULL);
@@ -2311,8 +2350,8 @@ void muse_extra_tick(void)
         muse_bigpool_release(s_vid_buf[1]);
         s_vid_buf[0] = s_vid_buf[1] = NULL;
     }
-    if (s_active == s_tile_slide) slide_tick();
-    else if (s_slides_dirty) {
+    if (s_active == s_tile_slide && !s_call_hold) slide_tick();
+    else if (s_active != s_tile_slide && s_slides_dirty) {
         s_slides_dirty = false;
         slides_rescan();
     }

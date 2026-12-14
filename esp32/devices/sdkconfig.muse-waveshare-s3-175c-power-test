@@ -17,3 +17,8 @@ CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 # CONFIG_LV_LOG_PRINTF is not set
 # BSP errors return codes so the image can retry restoring AXP2101 charging.
 # CONFIG_BSP_ERROR_CHECK is not set
+
+# The battery meter's per-lock awake report (muse_battery.c): timestamps every
+# PM lock acquire and release, so power tests only (moved here from the
+# 175c overlay, audit O-06).
+CONFIG_PM_PROFILING=y

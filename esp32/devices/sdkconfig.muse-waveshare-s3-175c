@@ -67,9 +67,10 @@ CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 # panel and touch reset and the amp enable included.
 # CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND is not set
 # For the battery meter (muse_battery.h, ">power" on the console): time
-# actually slept, and how long each power lock kept the chip awake.
+# actually slept. How long each power lock kept the chip awake needs
+# CONFIG_PM_PROFILING, which timestamps every PM lock acquire and release
+# (Wi-Fi, BLE, audio): in the -power-test overlay only (audit O-06).
 CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
-CONFIG_PM_PROFILING=y
 # Internal RAM is tight at boot and around pairing (the heartbeat's minimum
 # free dips under 8 KB), and code and rodata run from PSRAM above, so:
 # - setup task stacks (pairing, provisioning, the Muse VM lookup) go to

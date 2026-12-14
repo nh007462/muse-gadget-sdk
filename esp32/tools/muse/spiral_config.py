@@ -35,12 +35,12 @@ EXPECT = {
     'MUSE_REALTIME_VOICE': True,
     'MUSE_CJK_FONT': True,
     'SPIRAM_XIP_FROM_PSRAM': True,
-    'SPIRAM_MALLOC_RESERVE_INTERNAL': 24576,
+    'SPIRAM_MALLOC_RESERVE_INTERNAL': 0,   # the 64 KB floor is HOMEHUB_DMA_RESERVE_KB (main.c); upstream forbids both (M-04),
     'MBEDTLS_SSL_OUT_CONTENT_LEN': 4096,
-    'ESPTOOLPY_FLASHSIZE': '16MB',
+    'ESPTOOLPY_FLASHSIZE': '32MB',   # verified: IDF asserts at boot on a chip smaller than the header (O-05),
     'PM_PROFILING': False,
     'MUSE_MP3_SELFTEST': False,
-    'LV_FONT_MONTSERRAT_48': False,
+    'LV_FONT_MONTSERRAT_48': True,   # used: muse_type.c builtin time font (O-07),
 }
 
 LINE = re.compile(r'^(CONFIG_[A-Za-z0-9_]+)=(.*)$')

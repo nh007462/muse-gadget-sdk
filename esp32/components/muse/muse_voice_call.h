@@ -67,6 +67,13 @@ bool muse_voice_call_ready(void);
  * failed; run_call checks it to fail fast instead of waiting out the
  * connect timeout on a call that can never go live. */
 bool muse_voice_call_buffers_failed(void);
+/* Audit M-01: allocates the call buffer set (arena first) and holds it
+ * for the muse_voice_call_start*() that follows; run_call calls it before
+ * the AEC start so the AEC's ~146 KB never comes out of the call set's
+ * budget. Voice task only. */
+bool muse_voice_call_secure_buffers(void);
+/* Audit M-01/M-07: bytes the call set needs from the arena. */
+size_t muse_voice_call_set_bytes(void);
 /* Starts a call (a new one each time); MUSE_VOICE_CALL_EV_ENDED always follows. */
 void muse_voice_call_start(void);
 /* Starts a push-to-talk call, held (the press that starts it is the first

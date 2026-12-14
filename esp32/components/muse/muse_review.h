@@ -40,6 +40,9 @@ void muse_review_unavailable(void);
  * re-allocates lazily on the next reply; until then snapshots
  * report no reply available. Call from tasks, never handlers. */
 size_t muse_review_release(void);
+/* Audit M-08: while a realtime call is active the released buffer is not
+ * re-taken (a reply stored then is not kept for review). */
+void muse_review_set_call_active(bool active);
 /* As store, with truncation already detected by the receiver. */
 void muse_review_store_complete(uint32_t turn, const char *text, bool shortened);
 typedef struct {

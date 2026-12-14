@@ -25,6 +25,9 @@ void muse_latest_reply_build(lv_obj_t *tileview, int col, muse_latest_reply_font
 lv_obj_t *muse_latest_reply_tile(void);
 void muse_latest_reply_set_visible(bool visible);
 void muse_latest_reply_tick(void);
+/* Audit M-08: any task. Asks the tile to drop its 32 KB display copy on its
+ * next tick (only while the tile is not shown); it reloads when visited. */
+void muse_latest_reply_release(void);
 
 #if LV_USE_SNAPSHOT
 /* Serial bench requests, queued for the LVGL task; false for unknown keys. */
