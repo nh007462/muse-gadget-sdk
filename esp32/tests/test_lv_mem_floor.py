@@ -104,6 +104,13 @@ static inline size_t heap_caps_get_free_size(unsigned caps)
     for (unsigned h = 0; h < 3; h++) sum += fake_fits(h, caps) ? g_free[h] : 0;
     return sum;
 }
+static inline size_t heap_caps_get_largest_free_block(unsigned caps)
+{
+    size_t best = 0;   /* one contiguous region per fake heap */
+    for (unsigned h = 0; h < 3; h++)
+        if (fake_fits(h, caps) && g_free[h] > best) best = g_free[h];
+    return best;
+}
 static inline void *fake_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_DEFAULT); }
 static inline void *fake_realloc(void *p, size_t n) { return heap_caps_realloc(p, n, MALLOC_CAP_DEFAULT); }
 #define malloc(n) fake_malloc(n)

@@ -382,9 +382,6 @@ static void summarize(const snap_t *end, muse_battery_t *out)
 #endif
 }
 
-extern bool muse_hatch_connect_set_reserved(void) __attribute__((weak));
-extern unsigned muse_voice_call_heap_spills(void) __attribute__((weak));
-
 static void *alloc(size_t size)
 {
     void *p = heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -752,13 +749,6 @@ static int json(char *buf, size_t cap, bool saved)
         }
     }
 #endif
-    /* Audit M-06/M-01: the memory budget's state - the connect set held
-     * from boot, and call-set parts that had to come from the heap. */
-    if (!saved) {
-        add(&o, 1, ",\"conn_reserve\":%s,\"call_heap_spills\":%u",
-            !muse_hatch_connect_set_reserved ? "null" : muse_hatch_connect_set_reserved() ? "true" : "false",
-            muse_voice_call_heap_spills ? muse_voice_call_heap_spills() : 0u);
-    }
     if (o.len) {   /* the "{" went in */
         close_with(&o, '}');
     }

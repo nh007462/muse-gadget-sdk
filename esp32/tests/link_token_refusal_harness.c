@@ -184,6 +184,12 @@ static int fake_task_create(void (*fn)(void *), void *arg) {
     ((void)(name), (void)(handle), fake_task_create((fn), (arg)))
 static void vTaskDelay(uint32_t ticks) { (void)ticks; }
 static void vTaskDelete(void *task) { (void)task; }
+/* muse_stack.h (audit M-04: app.c's run-to-end tasks use slots). */
+#define tskNO_AFFINITY 0x7FFFFFFF
+typedef struct { int unused; } muse_task_slot_t;
+#define muse_task_slot_run(slot, fn, name, stack, arg, prio, task, core) \
+    ((void)(slot), (void)(core), xTaskCreate((fn), (name), (stack), (arg), (prio), (task)))
+#define MUSE_TASK_END() vTaskDelete(NULL)
 #define helper_task_create xTaskCreate   /* main/helper_task.h */
 #define helper_task_delete vTaskDelete
 static void stack_monitor_record(void *state) { (void)state; }
