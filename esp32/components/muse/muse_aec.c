@@ -30,11 +30,12 @@
 #define AEC_FRAME 512
 /* Round 51: a clean start's take measures 145,884-145,896 B; the
  * event-F short take was 130,532 B. Below this, the set is partial.
- * Round 53: the floor moves to 144,500 — 1,384 B below the lowest
- * full take (≈115x the ±12 B take variance) and 13,968 B above the
- * observed partial, so a partial set cannot pass and a full set
- * cannot fail on variance. */
-#define AEC_MIN_TAKE 144500
+ * Round 53: the floor moved to 144,500 — and refused a real
+ * 144,352 B take by 148 B (r59 call 1: a plausibly-complete set
+ * 1.5 KB under the clean takes, outside their ±12 B spread).
+ * Round 54: back to the round-51 floor, 140,000 — still 9,468 B
+ * above the observed partial, so a partial set cannot pass. */
+#define AEC_MIN_TAKE 140000
 #define AEC_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define REF_CHUNKS CONFIG_MUSE_VOICE_AEC_REF_DELAY_CHUNKS
 #define REF_FRAMES (REF_CHUNKS * MUSE_AUDIO_CHUNK)

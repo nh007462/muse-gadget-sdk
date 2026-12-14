@@ -1225,8 +1225,11 @@ void muse_vc_reply_gate_event(muse_vc_reply_gate_t *g, const muse_vc_event_t *ev
     case MUSE_VC_EV_SPEECH_STARTED:
         /* The caller talks over whatever was playing or waiting: the server
          * cancels it, and its trailing audio keeps its id. Only this item's
-         * turn may open the next reply. */
+         * turn may open the next reply. Round 54: also flush the queued
+         * playback now — silencing alone left up to ~3 s of already-queued
+         * audio playing out, so an acknowledged interruption did not cut. */
         gate_silence(g);
+        g->flush |= MUSE_VC_GATE_FLUSH_PLAYING;
         if (!take_id(ev->item_id, g->item, sizeof(g->item))) {
             g->item[0] = '\0';
         } else {
