@@ -394,7 +394,7 @@ static void t_sched(void)
 
 static void t_pick_name_set(void)
 {
-    CHECK(face_pick_after_store(FACE_PICK_UNSET) == FACE_PICK_AVATAR);   /* once */
+    CHECK(face_pick_after_store(FACE_PICK_UNSET) == FACE_PICK_PIXEL);   /* this line's default: Pixel, once */
     CHECK(face_pick_after_store(FACE_PICK_PIXEL) == FACE_PICK_PIXEL);    /* never over the user's pick */
     CHECK(face_pick_after_store(FACE_PICK_AVATAR) == FACE_PICK_AVATAR);
     CHECK(face_avatar_shown(FACE_PICK_AVATAR, true) && !face_avatar_shown(FACE_PICK_AVATAR, false));

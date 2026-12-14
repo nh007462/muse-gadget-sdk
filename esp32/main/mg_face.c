@@ -1166,7 +1166,7 @@ static const char *fetch_store(const face_head_t *probe, const char *path, bool 
     taskEXIT_CRITICAL(&s_mux);
     if (after != before) {
         pick_save(after);
-        ESP_LOGI(TAG, "the first picture picked the avatar face");
+        ESP_LOGI(TAG, "the first picture picked the %s face", after == FACE_PICK_AVATAR ? "avatar" : "pixel");
     }
     ESP_LOGI(TAG, "stored%s: slot rec, %u bytes in %d ranges, %d ms, %dx%d (1/%d), etag #%08x",
              gadget ? " (the Muse's avatar)" : "", (unsigned)total, ranges, ms, iw, ih, sc,

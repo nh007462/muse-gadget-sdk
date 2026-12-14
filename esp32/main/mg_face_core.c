@@ -603,7 +603,9 @@ void face_sched_now(face_sched_t *s, int64_t now_us)
 
 face_pick_t face_pick_after_store(face_pick_t pick)
 {
-    return pick == FACE_PICK_UNSET ? FACE_PICK_AVATAR : pick;
+    /* Local line: Pixel is the default face. An unset pick resolves to
+     * Pixel once a picture is stored, never to the picture face. */
+    return pick == FACE_PICK_UNSET ? FACE_PICK_PIXEL : pick;
 }
 
 bool face_avatar_shown(face_pick_t pick, bool have_picture)

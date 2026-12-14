@@ -286,12 +286,13 @@ bool face_sched_wants(const face_sched_t *s, int64_t now_us, int64_t *until_us);
 /* ---- The face choice ---------------------------------------------------- */
 
 typedef enum {
-    FACE_PICK_UNSET = 0,   /* nobody picked: Pixel Muse shows, the first picture picks Avatar */
+    FACE_PICK_UNSET = 0,   /* nobody picked: Pixel Muse shows; in this line an unset pick resolves to Pixel */
     FACE_PICK_PIXEL = 1,
     FACE_PICK_AVATAR = 2,
 } face_pick_t;
 
-/* What the pick becomes once a picture is stored: only UNSET changes (once). */
+/* What the pick becomes once a picture is stored: only UNSET changes
+ * (once), and in this line it becomes Pixel, never Avatar. */
 face_pick_t face_pick_after_store(face_pick_t pick);
 /* The avatar face shows: picked and a picture stored. */
 bool face_avatar_shown(face_pick_t pick, bool have_picture);
