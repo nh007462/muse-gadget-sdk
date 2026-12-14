@@ -515,6 +515,45 @@ static void presence_follows_the_main_chat() {
     status("responding");
     assert(presence == MUSE_PRESENCE_BUSY && presence_sets == 8);
 }
+/* Another chat's agent.status is not this turn's: it must neither mark
+ * the turn's agent busy nor restart the settle's quiet. (The main chat's
+ * status carries is_thread false; a side chat's carries it true. A turn
+ * that carried the side chat's id belongs to a side chat; one that
+ * didn't, to the main chat.) */
+static void foreign_status_keeps_no_turn() {
+    for (bool side : {false, true}) {
+        begin();
+        s_turn.side_used = side;
+        event("message.assistant", "reply", "note", "Complete reply");
+        s_turn.msgs[0].tts = TTS_FINISHED;
+        clock_us += 1000000;   /* 1 s of the settle gone */
+        status_line(side ? R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","activity_text":"Elsewhere","is_thread":false}})"
+                         : R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","activity_text":"Elsewhere","is_thread":true}})");
+        assert(!s_turn.agent_busy);
+        clock_us += SETTLE_US - 1000000 + 1;   /* the reply 3 s quiet; the foreign word 2 s old */
+        check_turn();
+        assert(s_turn.phase == P_IDLE && done_events == 1);
+    }
+}
+/* The turn's own chat saying the agent still works holds the turn past
+ * the settle, until the busy hold from the last content runs out. */
+static void own_status_still_holds_the_turn() {
+    for (bool side : {false, true}) {
+        begin();
+        s_turn.side_used = side;
+        event("message.assistant", "reply", "note", "Complete reply");
+        s_turn.msgs[0].tts = TTS_FINISHED;
+        status_line(side ? R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","is_thread":true}})"
+                         : R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","is_thread":false}})");
+        assert(s_turn.agent_busy);
+        clock_us += SETTLE_US + 1;
+        check_turn();
+        assert(s_turn.phase == P_WAIT_REPLY && !done_events);
+        clock_us += BUSY_HOLD_US;
+        check_turn();
+        assert(s_turn.phase == P_IDLE && done_events == 1);
+    }
+}
 /* Plays out the turn's messages and lets it settle, as check_turn sees it. */
 static void settle() {
     for (int i = 0; i < s_turn.nmsgs; i++) s_turn.msgs[i].tts = TTS_FINISHED;
@@ -860,6 +899,8 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     switch (atoi(argv[1])) {
     case 43: presence_follows_the_main_chat(); break;
+    case 44: foreign_status_keeps_no_turn(); break;
+    case 45: own_status_still_holds_the_turn(); break;
     case 36: canonical_late_progress_and_completion(); break;
     case 37: canonical_reply_during_notice(); break;
     case 38: canonical_reply_is_bounded_at_a_whole_character(); break;
@@ -1076,6 +1117,12 @@ int main(int argc, char **argv) {
 
     def test_completed_voice_reply_has_empty_done_text(self):
         self.run_case(8)
+
+    def test_foreign_status_neither_holds_nor_refreshes_a_turn(self):
+        self.run_case(44)
+
+    def test_own_status_still_holds_a_turn(self):
+        self.run_case(45)
 
     def test_typed_cap_keeps_complete_false(self):
         self.run_case(9)

@@ -2609,13 +2609,23 @@ static void on_event(cJSON *line)
     if (s_turn.phase != P_WAIT_REPLY) {
         return;
     }
-    bool was = s_turn.agent_busy;
-    if (agent_status(event, payload, &s_turn.agent_busy)) {
-        if (s_turn.text && s_turn.agent_busy != was) {
-            muse_hatch_console("busy", nullptr, "\"on\":%s", s_turn.agent_busy ? "true" : "false");
-        }
-        if (!s_turn.detached) {   /* told and done: a stream of status mustn't keep it open */
-            s_turn.last_event_us = now_us();
+    bool busy = s_turn.agent_busy;
+    if (agent_status(event, payload, &busy)) {
+        /* Only this turn's own chat may steer the turn: another chat's
+         * status must neither mark its agent busy nor restart the
+         * settle's quiet. (The main chat's status carries is_thread
+         * false, a side chat's true; this turn's chat is the side one
+         * iff its request carried the side chat's id.) The presence
+         * handler above has already had the event for the face. */
+        if (cJSON_IsTrue(cJSON_GetObjectItem(payload, "is_thread")) == s_turn.side_used) {
+            bool was = s_turn.agent_busy;
+            s_turn.agent_busy = busy;
+            if (s_turn.text && s_turn.agent_busy != was) {
+                muse_hatch_console("busy", nullptr, "\"on\":%s", s_turn.agent_busy ? "true" : "false");
+            }
+            if (!s_turn.detached) {   /* told and done: a stream of status mustn't keep it open */
+                s_turn.last_event_us = now_us();
+            }
         }
         return;
     }
