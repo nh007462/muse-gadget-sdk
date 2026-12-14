@@ -896,6 +896,16 @@ void muse_vc_gate_init(muse_vc_gate_t *g, bool full_duplex, int64_t tail_us)
     g->audible_until_us = 0;
 }
 
+void muse_vc_gate_set_full_duplex(muse_vc_gate_t *g, bool full_duplex)
+{
+    g->full_duplex = full_duplex;
+}
+
+bool muse_vc_gate_playout_active(const muse_vc_gate_t *g, int64_t now_us)
+{
+    return now_us < g->audible_until_us;
+}
+
 void muse_vc_gate_playout(muse_vc_gate_t *g, const int16_t *pcm, size_t n, int64_t now_us, int64_t queued_us)
 {
     if (muse_vc_peak(pcm, n) < MUSE_VC_AUDIBLE_PEAK) {

@@ -2194,6 +2194,14 @@ static void run_call(bool ptt, size_t waking_chunks)
              * is half-duplex and barge-in is dead for its whole
              * length; say so at ERROR so the log alone shows it. */
             ESP_LOGE(TAG, "barge-in OFF: no AEC - call is half-duplex (mic closed while Muse speaks)");
+        } else {
+            /* Round 55: with AEC ready the gate runs full-duplex - the
+             * mic stays open during playout and the -55 dBFS zeroing
+             * below never fires, so double-talk reaches the server VAD
+             * and its speech_started can trigger the flush. Without AEC
+             * the gate stays half-duplex exactly as before. */
+            muse_vc_gate_set_full_duplex(&c.gate, true);
+            ESP_LOGI(TAG, "barge-in ON: AEC ready - mic gate full-duplex (mic stays open during playout)");
         }
     }
 #endif
@@ -2372,7 +2380,10 @@ static void run_call(bool ptt, size_t waking_chunks)
             }
         }
 #endif
-        bool speaking = !muse_vc_gate_mic_open(&c.gate, now) && !(ptt && (c.held || c.release_until));
+        /* Round 55: playout_active is !mic_open whenever the gate is
+         * half-duplex (unchanged there); under AEC full-duplex it keeps
+         * tracking playout, so the round-49 SPEAKING hold still works. */
+        bool speaking = muse_vc_gate_playout_active(&c.gate, now) && !(ptt && (c.held || c.release_until));
         if (speaking) speaking_until = now + CALL_SPEAKING_HOLD_US;
         if (ptt && !c.held && !status.sending &&
             ((!status.heard && !status.reply_open) || (status.reply_done && !speaking))) c.awaiting = false;
